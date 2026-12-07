@@ -27,6 +27,7 @@ import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Any, Optional
 
 import numpy as np
@@ -68,12 +69,130 @@ app_state: dict[str, Any] = {
     "processor": None,
     "model": None,
     "loaded_s": None,
+    "alignment_backend": None,
     "running": 0,
     "requests_total": 0,
 }
 # Requests queue on the asyncio lock (no thread is blocked while waiting) and the thread lock guards the GPU section itself.
 gpu_lock = asyncio.Lock()
 infer_lock = threading.Lock()
+
+
+@dataclass
+class _TokenSpan:
+    token: int
+    start: int
+    end: int
+    score: float
+
+
+def _ctc_forced_align(
+    log_probs: torch.Tensor,
+    targets: torch.Tensor,
+    input_lengths: Optional[torch.Tensor] = None,
+    target_lengths: Optional[torch.Tensor] = None,
+    blank: int = 0,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Pure-PyTorch CTC Viterbi forced alignment matching torchaudio.functional.forced_align.
+
+    Used automatically when torchaudio is absent (for example in NVIDIA NGC PyTorch containers).
+    """
+    if log_probs.ndim != 3 or targets.ndim != 2:
+        raise ValueError("forced_align expects log_probs (B, T, C) and targets (B, L)")
+    bsz, max_t, _ = log_probs.shape
+    paths = torch.full((bsz, max_t), blank, dtype=torch.long)
+    scores = torch.zeros((bsz, max_t), dtype=log_probs.dtype)
+    neg_inf = float("-inf")
+
+    for b in range(bsz):
+        t_len = int(input_lengths[b].item()) if input_lengths is not None else max_t
+        l_len = int(target_lengths[b].item()) if target_lengths is not None else targets.shape[1]
+        lp = log_probs[b, :t_len].detach().to(device="cpu", dtype=torch.float32)
+        if l_len == 0:
+            scores[b, :t_len] = lp[:, blank].to(scores.dtype)
+            continue
+        tgt = targets[b, :l_len].detach().to(device="cpu", dtype=torch.long)
+        m = 2 * l_len + 1
+        state_tokens = torch.full((m,), blank, dtype=torch.long)
+        state_tokens[1::2] = tgt
+        can_skip = torch.zeros(m, dtype=torch.bool)
+        if l_len > 1:
+            can_skip[3::2] = tgt[1:] != tgt[:-1]
+
+        dp = torch.full((m,), neg_inf, dtype=torch.float32)
+        dp[0] = lp[0, blank]
+        dp[1] = lp[0, tgt[0]]
+        backptr = torch.zeros((t_len, m), dtype=torch.long)
+        idx = torch.arange(m, dtype=torch.long)
+
+        for t in range(1, t_len):
+            stay = dp
+            step1 = torch.full((m,), neg_inf, dtype=torch.float32)
+            step1[1:] = dp[:-1]
+            step2 = torch.full((m,), neg_inf, dtype=torch.float32)
+            if m > 2:
+                step2[2:] = torch.where(can_skip[2:], dp[:-2], neg_inf)
+
+            best = stay
+            move = torch.zeros(m, dtype=torch.long)
+            better1 = step1 > best
+            best = torch.where(better1, step1, best)
+            move = torch.where(better1, torch.ones_like(move), move)
+            better2 = step2 > best
+            best = torch.where(better2, step2, best)
+            move = torch.where(better2, torch.full_like(move, 2), move)
+
+            backptr[t] = (idx - move).clamp_(min=0)
+            dp = best + lp[t, state_tokens]
+
+        cur = m - 1 if dp[m - 1] >= dp[m - 2] else m - 2
+        if not torch.isfinite(dp[cur]):
+            raise ValueError(f"targets (len={l_len}) cannot be force-aligned to {t_len} frames")
+
+        aligned_states = [0] * t_len
+        for t in range(t_len - 1, -1, -1):
+            aligned_states[t] = cur
+            cur = int(backptr[t, cur].item())
+        state_idx = torch.tensor(aligned_states, dtype=torch.long)
+        toks = state_tokens[state_idx]
+        paths[b, :t_len] = toks
+        scores[b, :t_len] = lp[torch.arange(t_len), toks].to(scores.dtype)
+
+    return paths, scores
+
+
+def _ctc_merge_tokens(tokens: torch.Tensor, scores: torch.Tensor, blank: int = 0) -> list[_TokenSpan]:
+    """Collapses consecutive identical non-blank aligned frames into TokenSpan entries."""
+    tok_list = tokens.detach().cpu().tolist()
+    score_list = scores.detach().float().exp().cpu().tolist()
+    spans: list[_TokenSpan] = []
+    i, n = 0, len(tok_list)
+    while i < n:
+        tok = tok_list[i]
+        if tok == blank:
+            i += 1
+            continue
+        j = i + 1
+        while j < n and tok_list[j] == tok:
+            j += 1
+        spans.append(_TokenSpan(token=int(tok), start=i, end=j, score=sum(score_list[i:j]) / (j - i)))
+        i = j
+    return spans
+
+
+def ensure_alignment_backend() -> str:
+    """Uses torchaudio when present; otherwise registers the built-in CTC forced aligner for CohereAsrV2Processor."""
+    from transformers.models.cohere_asr_v2 import processing_cohere_asr_v2 as mod
+    from transformers.utils import is_torchaudio_available
+
+    if is_torchaudio_available():
+        return "torchaudio"
+    mod.forced_align = _ctc_forced_align
+    mod.merge_tokens = _ctc_merge_tokens
+    wrapped = getattr(mod.CohereAsrV2Processor.align_word_timestamps, "__wrapped__", None)
+    if wrapped is not None:
+        mod.CohereAsrV2Processor.align_word_timestamps = wrapped
+    return "pure-pytorch-ctc"
 
 
 def torch_dtype() -> torch.dtype:
@@ -90,6 +209,7 @@ def load_model() -> None:
         raise SystemExit(f"invalid DEFAULT_LANGUAGE / DEFAULT_TRANSCRIPT_MODE: {exc.detail}")
     t0 = time.time()
     dtype = torch_dtype()
+    alignment_backend = ensure_alignment_backend()
     processor = AutoProcessor.from_pretrained(MODEL_DIR)
     model = AutoModelForSpeechSeq2Seq.from_pretrained(MODEL_DIR, dtype=dtype, use_kernels=False).to("cuda").eval()
 
@@ -109,7 +229,8 @@ def load_model() -> None:
     app_state["processor"] = processor
     app_state["model"] = model
     app_state["loaded_s"] = round(time.time() - t0, 2)
-    print(f"loaded {MODEL_ID} (preset {PRESET}) in {app_state['loaded_s']}s", flush=True)
+    app_state["alignment_backend"] = alignment_backend
+    print(f"loaded {MODEL_ID} (preset {PRESET}, align={alignment_backend}) in {app_state['loaded_s']}s", flush=True)
 
 
 @asynccontextmanager
@@ -282,6 +403,7 @@ def transcribe_sync(
                         batch_words[k] = word_entries(item, batch[k][0])
                 except Exception as exc:  # silent or degenerate audio: keep the text, drop the word times
                     align_error = repr(exc)
+                    print(f"word alignment fallback: {align_error}", flush=True)
 
             for k, ((start_s, end_s, _), text) in enumerate(zip(batch, texts)):
                 seg_words = batch_words[k]
@@ -381,6 +503,7 @@ def health():
         "model": MODEL_ID,
         "served_name": SERVED_NAME,
         "dtype": DTYPE_STR,
+        "alignment_backend": app_state["alignment_backend"],
         "load_seconds": app_state["loaded_s"],
         "running": app_state["running"],
         "requests_total": app_state["requests_total"],
