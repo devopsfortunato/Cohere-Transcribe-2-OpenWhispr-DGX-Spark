@@ -92,7 +92,7 @@ unset _p_model _p_rev _p_name _p_limit _p_need _p_floor _p_weights _p_disk
 # Cache & state directories.
 # Default to the standard Hugging Face cache (~/.cache/huggingface). An existing ~/.cache/speech-spark/hf is reused
 # silently so hosts that already downloaded checkpoints there do not download them twice.
-if [[ -z "${HF_CACHE:-}" && -z "${HF_HOME:-}" && -d "$HOME/.cache/speech-spark/hf" ]]; then
+if [[ -z "${HF_CACHE:-}" && -z "${HF_HOME:-}" && -d "$HOME/.cache/speech-spark/hf/hub" && -w "$HOME/.cache/speech-spark/hf/hub" ]]; then
   HF_CACHE="$HOME/.cache/speech-spark/hf"
 else
   HF_CACHE="${HF_CACHE:-${HF_HOME:-$HOME/.cache/huggingface}}"
