@@ -242,10 +242,18 @@ def main() -> int:
     for fmt in ("srt", "vtt"):
         try:
             code, raw, dt = transcribe([("response_format", fmt)])
+            payload = raw
+            if args.litellm and raw.lstrip().startswith("{"):
+                try:
+                    unwrapped = json.loads(raw).get("text")
+                    if isinstance(unwrapped, str):
+                        payload = unwrapped
+                except json.JSONDecodeError:
+                    pass
             if fmt == "vtt":
-                ok = code == 200 and raw.startswith("WEBVTT")
+                ok = code == 200 and payload.startswith("WEBVTT")
             else:
-                ok = code == 200 and (raw.strip() == "" or "-->" in raw)
+                ok = code == 200 and (payload.strip() == "" or "-->" in payload)
             record(f"POST /v1/audio/transcriptions ({fmt})", ok, f"{len(raw)} bytes ({dt * 1000:.0f}ms)")
         except Exception as exc:
             record(f"POST /v1/audio/transcriptions ({fmt})", False, str(exc))
