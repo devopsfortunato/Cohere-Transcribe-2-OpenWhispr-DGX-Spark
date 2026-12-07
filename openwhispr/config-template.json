@@ -1,0 +1,66 @@
+{
+  "_comment": "Reference local-only OpenWhispr configuration for a self-hosted Cohere Transcribe 2 server (zero cloud calls). Replace <server-ip> with your server address. The model name is cohere-transcribe-2-nano (PRESET=nano, default); use cohere-transcribe-2 when the server runs PRESET=full. Enter any API key through the OpenWhispr Settings UI only (keys are stored encrypted on disk); leave it empty when the server runs without API_KEY.",
+  "account": {
+    "isSignedIn": false,
+    "skipAuth": true,
+    "autoUpdatesEnabled": false,
+    "autoLearnCorrections": true
+  },
+  "dictation": {
+    "hotkey": "Shift+Tab",
+    "activationMode": "push",
+    "language": "auto",
+    "microphoneSelectionMode": "system",
+    "customDictionary": [
+      "OpenWhispr",
+      "Cohere Transcribe"
+    ]
+  },
+  "transcription": {
+    "transcriptionMode": "self-hosted",
+    "useLocalWhisper": false,
+    "cloudTranscriptionProvider": "custom",
+    "cloudTranscriptionBaseUrl": "http://<server-ip>:8105/v1",
+    "cloudTranscriptionModel": "cohere-transcribe-2-nano",
+    "remoteTranscriptionModel": "cohere-transcribe-2-nano",
+    "apiKeyPlaceholder": "OPTIONAL_COHERE_API_KEY"
+  },
+  "meetings": {
+    "meetingTranscriptionMode": "self-hosted",
+    "meetingCloudTranscriptionProvider": "custom",
+    "meetingCloudTranscriptionModel": "cohere-transcribe-2-nano",
+    "meetingFollowsTranscription": false,
+    "meetingFollowsReasoning": false,
+    "liveSpeakerSeparation": true,
+    "notes": "Standard OpenWhispr blocks self-hosted STT for live Note Recording (unsupportedSelfHosted). Use the source-built OpenWhispr (patches/openwhispr/, Option A) or the binary patcher (openwhispr/patch_openwhispr_meetings.py, Option B) to unlock it. Dictation and Uploads work in standard OpenWhispr."
+  },
+  "uploads": {
+    "uploadTranscriptionMode": "self-hosted",
+    "uploadCloudTranscriptionProvider": "custom",
+    "uploadCloudTranscriptionModel": "cohere-transcribe-2-nano",
+    "uploadDiarizationEnabled": false
+  },
+  "agents": {
+    "_comment": "Optional and model-agnostic. Either use OpenWhispr's built-in on-device llama.cpp (set each mode below to local and skip baseUrl/model), or point at any OpenAI-compatible server: Ollama http://<llm-host>:11434/v1, vLLM, llama-server, TensorFold, LM Studio.",
+    "baseUrl": "http://<llm-host>:<port>/v1",
+    "model": "<your-llm-model-id>",
+    "apiKeyPlaceholder": "OPTIONAL_LLM_API_KEY",
+    "useDictationAgent": true,
+    "voiceAgentScreenContext": true,
+    "dictationAgentMode": "self-hosted",
+    "dictationAgentProvider": "custom",
+    "chatAgentMode": "self-hosted",
+    "chatAgentProvider": "custom",
+    "noteFormattingMode": "self-hosted",
+    "noteFormattingProvider": "custom",
+    "translationMode": "self-hosted",
+    "translationProvider": "custom",
+    "useCleanupModel": false
+  },
+  "localInfrastructure": {
+    "cliBridgeFile": "~/.openwhispr/cli-bridge.json",
+    "cliBridgePort": 8200,
+    "embeddingModel": "all-MiniLM-L6-v2 (ONNX local)",
+    "vectorStore": "Qdrant local (~/.cache/openwhispr/qdrant-data)"
+  }
+}

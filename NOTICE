@@ -1,0 +1,35 @@
+Cohere Transcribe 2 + OpenWhispr on one DGX Spark
+Copyright 2026 devopsfortunato
+
+This project's own code, scripts, patches and documentation are licensed under
+the Apache License, Version 2.0 (see LICENSE).
+
+This project builds on third-party work that keeps its own license:
+
+CohereLabs/cohere-transcribe-2.0-nano and CohereLabs/cohere-transcribe-2.0 (local Hugging Face cache; not redistributed here)
+  https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano (pinned revision 5c711e69110b7a9759876fe2e1ad4d831ab7bdc8)
+  https://huggingface.co/CohereLabs/cohere-transcribe-2.0 (pinned revision 48365bd792a8542f8a833ee468c261106a9dc80d)
+  Apache License, Version 2.0 (Cohere and Cohere Labs).
+  Weights are downloaded directly by the user into their local Hugging Face cache and mounted
+  read-only into the container; nothing of the checkpoint is redistributed by this repository.
+
+OpenWhispr
+  https://github.com/OpenWhispr/openwhispr
+  The patches under patches/openwhispr/ modify OpenWhispr's source tree and are applied with
+  git am / git apply during a local source build. The changes authored in patches/openwhispr/
+  are this project's work under the Apache License, Version 2.0; OpenWhispr's own source code
+  (including diff context quoted in patch files) remains under OpenWhispr's upstream license.
+
+Third-party software in the container image
+  The image scripts/prepare.sh builds is based on NVIDIA's PyTorch container
+  nvcr.io/nvidia/pytorch:26.07-py3. The NVIDIA software in it is governed by the NVIDIA
+  Software License Agreement
+  (https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-software-license-agreement/)
+  and the Product-Specific Terms for NVIDIA AI Products
+  (https://www.nvidia.com/en-us/agreements/enterprise-software/product-specific-terms-for-ai-products/),
+  which the container prints at startup; by running the image you accept them.
+  Python and system packages installed at build time (Hugging Face Transformers (main branch), FastAPI,
+  Uvicorn, python-multipart, soundfile, librosa, FFmpeg, libsndfile) keep their respective
+  open-source licenses. This project's Apache-2.0 license covers its own work only.
+
+See CREDITS.md for everyone this project builds on.

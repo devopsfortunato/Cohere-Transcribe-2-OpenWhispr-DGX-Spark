@@ -1,0 +1,43 @@
+# OPTIONAL: LiteLLM gateway snippet. Cohere Transcribe 2 does not need a gateway;
+# OpenWhispr can connect directly to http://<server-ip>:8105/v1.
+#
+# Add the entries below under `model_list:` in your own litellm_config.yaml if you
+# want to expose Cohere Transcribe 2 behind an existing LiteLLM proxy
+# (default http://<litellm-host>:4000/v1).
+#
+# Also enable `litellm_settings: { drop_params: true }` so Whisper/OpenAI optional
+# fields are handled cleanly.
+
+model_list:
+  # Speech-to-Text (CohereLabs/cohere-transcribe-2.0-nano, the default PRESET=nano).
+  # Adjust api_base to where the server runs.
+  - model_name: cohere-transcribe-2-nano
+    litellm_params:
+      model: openai/cohere-transcribe-2-nano
+      api_base: http://127.0.0.1:8105/v1
+      api_key: none  # set to your API_KEY if the Cohere Transcribe 2 server requires one
+      timeout: 300
+    model_info:
+      mode: audio_transcription
+
+  # Speech-to-Text (CohereLabs/cohere-transcribe-2.0, 2.0B) when the server runs PRESET=full.
+  # The server advertises one model name at a time, so enable this entry instead of the nano one.
+  # - model_name: cohere-transcribe-2
+  #   litellm_params:
+  #     model: openai/cohere-transcribe-2
+  #     api_base: http://127.0.0.1:8105/v1
+  #     api_key: none
+  #     timeout: 300
+  #   model_info:
+  #     mode: audio_transcription
+
+  # Optional: any local OpenAI-compatible LLM (Ollama, vLLM, llama-server,
+  # TensorFold, LM Studio) for note formatting, agents and translation.
+  # - model_name: local-llm
+  #   litellm_params:
+  #     model: openai/<your-model-id>
+  #     api_base: http://<llm-host>:<port>/v1
+  #     api_key: none
+  #     timeout: 300
+  #   model_info:
+  #     mode: chat
