@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/banner.png" alt="Cohere Transcribe 2 + OpenWhispr on DGX Spark" width="100%">
+</p>
+
 <h1 align="center">Cohere Transcribe 2 + OpenWhispr</h1>
 
 <p align="center">
