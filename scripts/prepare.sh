@@ -97,7 +97,7 @@ download() {   # download <repo> [revision]
     [[ -z "${HF_HUB_OFFLINE:-}" ]] || env_args+=(-e HF_HUB_OFFLINE)
     docker run --rm --user "$(id -u):$(id -g)" --network host --entrypoint python "${env_args[@]}" \
       -v "$HF_CACHE":/hf -e HF_HOME=/hf -e HOME=/tmp "$IMAGE" -c \
-      'import sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], revision=sys.argv[2] or None)' "$1" "${2:-}"
+      'import os, sys; from huggingface_hub import snapshot_download; snapshot_download(sys.argv[1], revision=sys.argv[2] or None, token=os.environ.get("HF_TOKEN") or False)' "$1" "${2:-}"
   fi
 }
 
