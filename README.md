@@ -24,16 +24,15 @@ Host **[Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcri
   - **`PRESET=nano`** (`CohereLabs/cohere-transcribe-2.0-nano`, 450M BF16 PyTorch, **~927 MiB VRAM**, served as `cohere-transcribe-2-nano`): smallest footprint and fastest raw compute.
   - **`PRESET=full`** (`CohereLabs/cohere-transcribe-2.0`, 2.15B BF16 PyTorch, **~4.17 GiB VRAM**, served as `cohere-transcribe-2`): reference unquantized BF16 checkpoint.
   - Switching presets (`PRESET=q4 ./start.sh restart`, `PRESET=nano ./start.sh restart`, etc.) downloads and verifies only the selected checkpoint and **never rebuilds the Docker image**.
-- **Model features (both presets):**
+- **Model features (all presets):**
   - 14 languages (`ar de el en es fr it ja ko nl pl pt vi zh`) with automatic language detection or a forced language.
   - `clean` (drops fillers and repeated words) and `verbatim` transcripts.
   - **Native 10 ms word timestamps** from the model's own alignment heads: real `words`, `segments`, SRT and WebVTT. The model returns an empty transcript on silence (0 silence hallucinations measured).
 - **OpenAI-compatible API (`app/server.py`, port `8105`):**
+  - Runs `handy-computer/transcribe.cpp` CUDA in-process for GGUF presets (`q4-mixed`, `q4`, `q8`) without importing PyTorch (saves ~400 MiB VRAM and loads in ~4.6 s on DGX Spark), or PyTorch `transformers` for BF16 presets (`nano`, `full`).
   - `POST /v1/audio/transcriptions`: OpenAI Whisper drop-in (`json`, `verbose_json`, `text`, `srt`, `vtt`, `timestamp_granularities[]`, `transcript_mode`). Short clips (`<= 30s`) decode in RAM in a single pass. Long meetings split on the lowest-energy 100 ms silence valley near each 30 s window and transcribe in parallel GPU batches (`BATCH_SIZE=16`).
   - `POST /v1/chat/completions`: multimodal `audio_url` / `input_audio` data URLs + `chat_template_kwargs` (`language`, `transcript_mode`).
-  - `GET /v1/models` and `GET /health` (preset, active request count and CUDA MiB telemetry).
-- **GGUF quantizations for [`transcribe.cpp`](https://github.com/handy-computer/transcribe.cpp) ([`devopsfortunato/cohere-transcribe-2.0-GGUF`](https://huggingface.co/devopsfortunato/cohere-transcribe-2.0-GGUF)):**
-  - Selective mixed-precision **`Q8_0-FFN-Q4_K` (`1.53 GiB`)**, standard **`Q4_K_M` (`1.31 GiB`)**, and **`Q8_0` (`2.19 GiB`)** conversions of the 2.15B model. `Q8_0-FFN-Q4_K` matches `2.0-BF16` WER within noise across 628 benchmark clips while keeping **0.0 / 0.0 ms** word-timestamp drift and beating `2.0-nano-BF16` on every corpus (see [GGUF Quantizations](#gguf-quantizations-transcribecpp) below).
+  - `GET /v1/models` and `GET /health` (preset, backend, active request count and CUDA MiB telemetry).
 - **OpenWhispr live meetings merged upstream ([`OpenWhispr/openwhispr#3668`](https://github.com/OpenWhispr/openwhispr/pull/3668)):**
   - **Upstream `main` (`e66aa81`+, merged 2026-12-09):** self-hosted Live Note Recording is now built into OpenWhispr natively. `openwhispr/build-from-source.ps1` / `.sh` builds upstream `main` directly (and skips the legacy patch automatically).
   - **Legacy binary patcher (`v1.12.2`-`v1.12.5` on Windows):** `openwhispr/patch_openwhispr_meetings.py` remains available until the next tagged desktop release after `v1.12.5` ships.
@@ -41,27 +40,30 @@ Host **[Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcri
 
 ---
 
-## Nano vs. Full: Measured on a DGX Spark (GB10)
+## Presets Measured on a DGX Spark (GB10)
 
-| | Cohere Transcribe 2 Nano (`PRESET=nano`, default) | Cohere Transcribe 2.0 (`PRESET=full`, opt-in) |
-| --- | --- | --- |
-| Parameters / VRAM | 450M / **927 MiB** | 2.0B / **4,169 MiB** |
-| English WER | **3.68%** | **3.34%** (auto language) / **3.25%** (forced `en`) |
-| Italian WER | **3.27%** | **2.56%** |
-| Median latency, English / Italian clip | **180 ms** / **366 ms** | 305 ms / 650 ms |
-| Speed vs. real time, batch 1 | **32-46x** | 20-26x |
-| Speed vs. real time, batch 16 | **122-204x** | 54-83x |
-| Silence hallucinations | **0** | **0** |
-| Word timestamps | 10 ms | 10 ms |
-| Code-switching WER (SwitchLingua, 8 languages with English) | 14.91% | **7.05%** |
+| | 2.0 `Q8_0-FFN-Q4_K` (`PRESET=q4-mixed`, **default**) | 2.0 Nano (`PRESET=nano`, opt-in) | 2.0 BF16 (`PRESET=full`, opt-in) |
+| --- | --- | --- | --- |
+| Backend / Weights | `transcribe.cpp` CUDA (`sm_121`) / **1.53 GiB GGUF** | PyTorch BF16 / ~0.9 GiB | PyTorch BF16 / ~4.1 GiB |
+| Parameters / Live GPU Memory | 2.15B / **1,886 MiB** (1,567 MiB weights) | 450M / **927 MiB** | 2.15B / **4,169 MiB** |
+| Cold load time (GB10) | **4.59 s** | 13.67 s | ~18 s |
+| 10 s speech latency, EN / IT (GB10, batch 1) | **276 ms** (`36.3x`) / **282 ms** (`35.5x`) | 180 ms / 366 ms (`32-46x`) | 305 ms / 650 ms (`20-26x`) |
+| Accuracy vs. 2.0 BF16 (628-clip eval) | **Matches BF16** (+0.00 pp 14-lang & IT) | -0.24 to -0.91 pp worse WER | Reference |
+| Silence hallucinations | **0** | **0** | **0** |
+| Word timestamps (10 ms) | **0.0 / 0.0 ms** drift (`F32` heads) | 0.0 / 50.0 ms drift | Reference |
+| Code-switching WER (SwitchLingua, 8 langs + EN) | **7.05%** (2.15B base) | 14.91% | **7.05%** |
 
-Pick **Nano** for dictation, uploads and meetings on a shared GPU. Pick **Full** (`PRESET=full ./start.sh restart`) when calls are noisy or switch languages mid-sentence. The code-switching figures are the published Cohere results; the rest were measured on our DGX Spark GB10 with this recipe.
+**Why `q4-mixed` replaced `nano` as the default:** on live meetings, the 450M Nano checkpoint made noticeably more errors (especially in Italian, noisy audio, and code-switching). Selective mixed-precision `Q8_0-FFN-Q4_K` gives full 2.15B accuracy and exact 10 ms word timestamps at **1,886 MiB** GPU memory, loads 3x faster than PyTorch (`4.59 s`), and runs at **~36x real-time** on GB10 alongside a local LLM server. Switch presets anytime with `PRESET=q4|q8|nano|full ./start.sh restart`.
 
 ---
 
 ## GGUF Quantizations (`transcribe.cpp`)
 
-If you want the full 2.15B model's accuracy at ~1.3-1.5 GiB instead of 4.05 GiB (for [`handy-computer/transcribe.cpp`](https://github.com/handy-computer/transcribe.cpp) on desktop GPUs, Apple Silicon, or CPU), all three quantized GGUFs, per-tensor audits, and reproduction scripts are published at **[`devopsfortunato/cohere-transcribe-2.0-GGUF`](https://huggingface.co/devopsfortunato/cohere-transcribe-2.0-GGUF)** (Apache-2.0).
+<p align="center">
+  <img src="assets/benchmarks-gguf-rtx6000.png" alt="Cohere Transcribe 2.0 Selective Mixed-Precision GGUF Benchmarks" width="100%">
+</p>
+
+All three quantized GGUFs (`Q8_0-FFN-Q4_K`, `Q4_K_M`, `Q8_0`), per-tensor audits, and reproduction scripts are published at **[`devopsfortunato/cohere-transcribe-2.0-GGUF`](https://huggingface.co/devopsfortunato/cohere-transcribe-2.0-GGUF)** (Apache-2.0) for [`handy-computer/transcribe.cpp`](https://github.com/handy-computer/transcribe.cpp) on NVIDIA CUDA GPUs, Apple Silicon, or CPU.
 
 The headline **`cohere-transcribe-2.0-Q8_0-FFN-Q4_K.gguf`** (`1,568.4 MiB / 1.532 GiB`, `6.127 bpw`) uses `Q8_0` as the base quantization and overrides only the 48 encoder Macaron SwiGLU FFN linear projections (`288` tensors, `1,415.6M` params) to `Q4_K`, keeping encoder self-attention (`314.6M`), Conformer pointwise conv (`235.9M`), and the 8-layer decoder + bridge + tied embeddings (`152.3M`) at `Q8_0`, and the 33 CTC + word-boundary alignment head tensors (`21.2M`) in `F32` (required by `transcribe.cpp`'s `cohere_v2` loader so 10 ms word timestamps do not drift):
 
@@ -328,8 +330,8 @@ All defaults live in [`scripts/config.sh`](scripts/config.sh). Override them fro
 | `CHUNK_SECONDS` | `30` | Silence-aware target chunk duration in seconds for long audio (`5..34`) |
 | `MAX_UPLOAD_MB` | `500` | Maximum upload file size in MiB |
 | `HF_CACHE` | `~/.cache/huggingface` | Host Hugging Face cache mounted read-only (an existing `~/.cache/speech-spark/hf` is reused when `HF_CACHE`/`HF_HOME` are unset) |
-| `MEM_LIMIT` | `6g` / `12g` | Docker container memory cap (follows the preset) |
-| `MEM_NEED_GIB` / `MEM_FLOOR_GIB` | `3` / `2` (nano), `7` / `5` (full) | Preflight / startup `MemAvailable` guards (`MEM_CHECK=0` overrides) |
+| `MEM_LIMIT` | `6g` / `8g` / `12g` | Docker container memory cap (`6g` for `q4-mixed`/`q4`/`nano`, `8g` for `q8`, `12g` for `full`) |
+| `MEM_NEED_GIB` / `MEM_FLOOR_GIB` | `3` / `2` (`q4-mixed`/`q4`/`nano`), `4` / `3` (`q8`), `7` / `5` (`full`) | Preflight / startup `MemAvailable` guards (`MEM_CHECK=0` overrides) |
 
 ---
 
