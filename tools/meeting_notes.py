@@ -12,7 +12,7 @@ Configuration (CLI flags override environment variables):
   Speech-to-text (direct Cohere Transcribe 2 server, no proxy needed):
     STT_URL / COHERE_STT_URL / --stt-url      Cohere Transcribe 2 base URL (default: http://127.0.0.1:8105/v1)
     STT_API_KEY / COHERE_API_KEY / --stt-api-key   Bearer token, only if the server sets API_KEY (default: none)
-    STT_MODEL / COHERE_STT_MODEL / --stt-model  STT model ID (default: cohere-transcribe-2-nano; cohere-transcribe-2 with PRESET=full)
+    STT_MODEL / COHERE_STT_MODEL / --stt-model  STT model ID (default: cohere-transcribe-2; cohere-transcribe-2-nano with PRESET=nano)
   Optional notes summary (any OpenAI-compatible LLM: Ollama, vLLM, llama-server, LM Studio, TensorFold, LiteLLM, ...):
     LLM_URL / --llm-url                      e.g. http://127.0.0.1:11434/v1 (Ollama)
     LLM_MODEL / --llm-model                  model ID served at LLM_URL
@@ -74,7 +74,7 @@ DEFAULT_STT_URL = normalize_base_url(
     env_first("STT_URL", "COHERE_STT_URL", "LITELLM_URL") or "http://127.0.0.1:8105/v1"
 )
 DEFAULT_STT_API_KEY = env_first("STT_API_KEY", "COHERE_API_KEY", "LITELLM_API_KEY", "LITELLM_KEY", "API_KEY")
-DEFAULT_STT_MODEL = env_first("STT_MODEL", "COHERE_STT_MODEL") or "cohere-transcribe-2-nano"
+DEFAULT_STT_MODEL = env_first("STT_MODEL", "COHERE_STT_MODEL") or "cohere-transcribe-2"
 # Optional LLM for the notes summary; no default model or URL, so nothing is sent anywhere unless configured.
 DEFAULT_LLM_URL = normalize_base_url(env_first("LLM_URL", "LITELLM_URL"))
 DEFAULT_LLM_API_KEY = env_first("LLM_API_KEY") or (

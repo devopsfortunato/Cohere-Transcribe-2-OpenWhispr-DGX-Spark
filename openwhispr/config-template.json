@@ -1,5 +1,5 @@
 {
-  "_comment": "Reference local-only OpenWhispr configuration for a self-hosted Cohere Transcribe 2 server (zero cloud calls). Replace <server-ip> with your server address. The model name is cohere-transcribe-2-nano (PRESET=nano, default); use cohere-transcribe-2 when the server runs PRESET=full. Enter any API key through the OpenWhispr Settings UI only (keys are stored encrypted on disk); leave it empty when the server runs without API_KEY.",
+  "_comment": "Reference local-only OpenWhispr configuration for a self-hosted Cohere Transcribe 2 server (zero cloud calls). Replace <server-ip> with your server address. The default model name is cohere-transcribe-2 (PRESET=q4-mixed 2.15B 1.53 GiB selective GGUF, or PRESET=full); use cohere-transcribe-2-nano with PRESET=nano. Enter any API key through the OpenWhispr Settings UI only (keys are stored encrypted on disk); leave it empty when the server runs without API_KEY.",
   "account": {
     "isSignedIn": false,
     "skipAuth": true,
@@ -21,23 +21,23 @@
     "useLocalWhisper": false,
     "cloudTranscriptionProvider": "custom",
     "cloudTranscriptionBaseUrl": "http://<server-ip>:8105/v1",
-    "cloudTranscriptionModel": "cohere-transcribe-2-nano",
-    "remoteTranscriptionModel": "cohere-transcribe-2-nano",
+    "cloudTranscriptionModel": "cohere-transcribe-2",
+    "remoteTranscriptionModel": "cohere-transcribe-2",
     "apiKeyPlaceholder": "OPTIONAL_COHERE_API_KEY"
   },
   "meetings": {
     "meetingTranscriptionMode": "self-hosted",
     "meetingCloudTranscriptionProvider": "custom",
-    "meetingCloudTranscriptionModel": "cohere-transcribe-2-nano",
+    "meetingCloudTranscriptionModel": "cohere-transcribe-2",
     "meetingFollowsTranscription": false,
     "meetingFollowsReasoning": false,
     "liveSpeakerSeparation": true,
-    "notes": "Standard OpenWhispr blocks self-hosted STT for live Note Recording (unsupportedSelfHosted). Use the source-built OpenWhispr (patches/openwhispr/, Option A) or the binary patcher (openwhispr/patch_openwhispr_meetings.py, Option B) to unlock it. Dictation and Uploads work in standard OpenWhispr."
+    "notes": "Self-hosted Live Note Recording is merged in upstream OpenWhispr main (PR #3668, commit e66aa81). Releases <= v1.12.5 still need the source build from main (Option A) or the Windows binary patcher (Option B)."
   },
   "uploads": {
     "uploadTranscriptionMode": "self-hosted",
     "uploadCloudTranscriptionProvider": "custom",
-    "uploadCloudTranscriptionModel": "cohere-transcribe-2-nano",
+    "uploadCloudTranscriptionModel": "cohere-transcribe-2",
     "uploadDiarizationEnabled": false
   },
   "agents": {

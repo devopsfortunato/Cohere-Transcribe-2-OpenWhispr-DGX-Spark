@@ -10,10 +10,14 @@ and [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
 ### Added
 
-- **GGUF quantizations & RTX PRO 6000 5-way benchmarks (`README.md`, `CREDITS.md`):** linked [`devopsfortunato/cohere-transcribe-2.0-GGUF`](https://huggingface.co/devopsfortunato/cohere-transcribe-2.0-GGUF) (selective mixed-precision `Q8_0-FFN-Q4_K` at `1.53 GiB`, standard `Q4_K_M` at `1.31 GiB`, and `Q8_0` at `2.19 GiB` for `transcribe.cpp`) with 628-clip RTX PRO 6000 Blackwell (`sm_120a`) WER, exact-match, RTFx, and 10 ms word-timestamp drift results vs `2.0-BF16` and `2.0-nano-BF16`.
+- **Native `transcribe.cpp` CUDA GGUF backend & selective mixed-precision default (`scripts/config.sh`, `scripts/prepare.sh`, `start.sh`, `app/server.py`):**
+  - Switched default `PRESET` to **`q4-mixed`** (`devopsfortunato/cohere-transcribe-2.0-GGUF` / `cohere-transcribe-2.0-Q8_0-FFN-Q4_K.gguf`, 2.15B, 1.53 GiB GGUF, served as `cohere-transcribe-2`), running in-process via `handy-computer/transcribe.cpp` CUDA (`fcdf11ce`, zero PyTorch VRAM overhead) with native 10 ms word timestamps, `clean`/`verbatim` modes, and batched GPU chunk execution.
+  - Added `PRESET=q4` (`Q4_K_M`, 1.31 GiB) and `PRESET=q8` (`Q8_0`, 2.19 GiB) alongside existing PyTorch BF16 presets (`PRESET=nano`, `PRESET=full`) in one shared Docker image (`cohere-transcribe-2:v2`).
+  - Documented the 628-clip RTX PRO 6000 Blackwell (`sm_120a`) 5-way benchmark table across Official 14-lang, LibriSpeech `test-clean`, `test-other`, and FLEURS Italian (`README.md`, `CREDITS.md`).
 
 ### Changed
 
+- **Default client model ID updated to `cohere-transcribe-2`** across `.env.example`, `openwhispr/config-template.json`, `openwhispr/WORKFLOW.md`, `openwhispr/patch_openwhispr_meetings.py`, `tools/meeting_notes.py`, `tools/verify_transcribe.py`, and `litellm/cohere-transcribe-entry.yaml`.
 - **OpenWhispr self-hosted Live Note Recording merged upstream (`README.md`, `openwhispr/WORKFLOW.md`, `openwhispr/build-from-source.{sh,ps1}`):** updated docs for the upstream merge of [`OpenWhispr/openwhispr#3668`](https://github.com/OpenWhispr/openwhispr/pull/3668) (`e66aa81`, merged 2026-12-09), and updated `build-from-source.{sh,ps1}` to skip `patches/openwhispr/*.patch` automatically when building upstream `main` (`e66aa81`+) while preserving patch application for older pre-merge refs.
 
 ## [1.0.0] - 2026-12-07

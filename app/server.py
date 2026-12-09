@@ -1,8 +1,11 @@
-"""OpenAI-compatible ASR & audio-chat server for Cohere Transcribe 2 (14 languages, 10 ms word timestamps) on DGX Spark.
+"""OpenAI-compatible ASR & audio-chat server for Cohere Transcribe 2 (14 languages, 10 ms word timestamps).
 
-Presets (selected by start.sh, which passes MODEL_DIR):
-  nano  CohereLabs/cohere-transcribe-2.0-nano  450M  ~0.9 GiB of GPU memory (default)
-  full  CohereLabs/cohere-transcribe-2.0       2.0B  ~4.2 GiB of GPU memory (opt-in)
+Presets (selected by start.sh):
+  q4-mixed  devopsfortunato/cohere-transcribe-2.0-GGUF  2.15B Q8_0 + Q4_K encoder FFNs, 1.53 GiB GGUF (default)
+  q4        devopsfortunato/cohere-transcribe-2.0-GGUF  2.15B standard Q4_K_M,          1.31 GiB GGUF
+  q8        devopsfortunato/cohere-transcribe-2.0-GGUF  2.15B uniform Q8_0,             2.19 GiB GGUF
+  nano      CohereLabs/cohere-transcribe-2.0-nano       450M BF16 PyTorch,              ~0.9 GiB VRAM
+  full      CohereLabs/cohere-transcribe-2.0            2.15B BF16 PyTorch,             ~4.2 GiB VRAM
 
 Endpoints:
   POST /v1/audio/transcriptions  (OpenAI Whisper drop-in for OpenWhispr, LiteLLM, voxtype, meeting_notes.py)
@@ -11,6 +14,7 @@ Endpoints:
   GET  /health
 
 Highlights:
+  - Default GGUF backend uses handy-computer/transcribe.cpp CUDA in-process (zero PyTorch VRAM overhead).
   - Single-pass RAM decoding for short voice clips (push-to-talk dictation, 5 s meeting chunks).
   - Silence-aware chunking below the model's 35 s window plus GPU batching (BATCH_SIZE) for long recordings.
   - Native 10 ms word timestamps from the model's own alignment heads (verbose_json, srt, vtt, timestamp_granularities).
@@ -31,15 +35,18 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 import numpy as np
-import torch
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import PlainTextResponse
 
-PRESET = os.environ.get("PRESET", "nano")
-MODEL_ID = os.environ.get("MODEL_ID", "CohereLabs/cohere-transcribe-2.0-nano")
+PRESET = os.environ.get("PRESET", "q4-mixed")
+BACKEND = os.environ.get("BACKEND", "gguf").strip().lower()
+MODEL_ID = os.environ.get("MODEL_ID", "devopsfortunato/cohere-transcribe-2.0-GGUF")
 MODEL_DIR = os.environ.get("MODEL_DIR") or os.environ.get("MODEL_PATH") or MODEL_ID
-SERVED_NAME = os.environ.get("SERVED_NAME", "cohere-transcribe-2-nano")
-DTYPE_STR = os.environ.get("DTYPE", "bf16").lower()
+GGUF_FILE = os.environ.get("GGUF_FILE", "cohere-transcribe-2.0-Q8_0-FFN-Q4_K.gguf")
+GGUF_PATH = os.environ.get("GGUF_PATH", "")
+TRANSCRIBE_BACKEND = os.environ.get("TRANSCRIBE_BACKEND", "cuda").strip().lower() or "cuda"
+SERVED_NAME = os.environ.get("SERVED_NAME", "cohere-transcribe-2")
+DTYPE_STR = os.environ.get("DTYPE", "q8_0-ffn-q4_k" if BACKEND == "gguf" else "bf16").lower()
 API_KEY = os.environ.get("API_KEY", "")
 MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "500"))
 
@@ -66,8 +73,11 @@ HANGUL_RE = re.compile(r"[\uac00-\ud7af\u1100-\u11ff]")
 SENTENCE_END = (".", "?", "!", "\u3002", "\uff1f", "\uff01")
 
 app_state: dict[str, Any] = {
+    "backend": BACKEND,
     "processor": None,
     "model": None,
+    "session": None,
+    "gguf_mib": None,
     "loaded_s": None,
     "alignment_backend": None,
     "running": 0,
@@ -87,16 +97,18 @@ class _TokenSpan:
 
 
 def _ctc_forced_align(
-    log_probs: torch.Tensor,
-    targets: torch.Tensor,
-    input_lengths: Optional[torch.Tensor] = None,
-    target_lengths: Optional[torch.Tensor] = None,
+    log_probs: Any,
+    targets: Any,
+    input_lengths: Optional[Any] = None,
+    target_lengths: Optional[Any] = None,
     blank: int = 0,
-) -> tuple[torch.Tensor, torch.Tensor]:
+) -> tuple[Any, Any]:
     """Pure-PyTorch CTC Viterbi forced alignment matching torchaudio.functional.forced_align.
 
     Used automatically when torchaudio is absent (for example in NVIDIA NGC PyTorch containers).
     """
+    import torch
+
     if log_probs.ndim != 3 or targets.ndim != 2:
         raise ValueError("forced_align expects log_probs (B, T, C) and targets (B, L)")
     bsz, max_t, _ = log_probs.shape
@@ -161,7 +173,7 @@ def _ctc_forced_align(
     return paths, scores
 
 
-def _ctc_merge_tokens(tokens: torch.Tensor, scores: torch.Tensor, blank: int = 0) -> list[_TokenSpan]:
+def _ctc_merge_tokens(tokens: Any, scores: Any, blank: int = 0) -> list[_TokenSpan]:
     """Collapses consecutive identical non-blank aligned frames into TokenSpan entries."""
     tok_list = tokens.detach().cpu().tolist()
     score_list = scores.detach().float().exp().cpu().tolist()
@@ -195,18 +207,80 @@ def ensure_alignment_backend() -> str:
     return "pure-pytorch-ctc"
 
 
-def torch_dtype() -> torch.dtype:
+def torch_dtype() -> Any:
+    import torch
+
     return torch.float16 if DTYPE_STR in ("fp16", "float16") else torch.bfloat16
 
 
-def load_model() -> None:
+def _process_gpu_mib() -> Optional[float]:
+    """Reads this process's GPU memory from nvidia-smi (works for ggml-cuda without importing torch)."""
+    try:
+        out = subprocess.check_output(
+            ["nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"],
+            text=True,
+            timeout=3,
+            stderr=subprocess.DEVNULL,
+        )
+        pid = str(os.getpid())
+        total = 0.0
+        for line in out.splitlines():
+            parts = [p.strip() for p in line.split(",")]
+            if len(parts) == 2 and parts[0] == pid:
+                total += float(parts[1])
+        return round(total, 1) if total > 0 else None
+    except Exception:
+        return None
+
+
+def _cuda_memory_stats() -> tuple[float, float]:
+    if app_state["backend"] == "gguf":
+        live = _process_gpu_mib()
+        val = live if live is not None else float(app_state.get("gguf_mib") or 0.0)
+        return val, val
+    import torch
+
+    return (
+        round(torch.cuda.memory_allocated() / 2**20, 1),
+        round(torch.cuda.max_memory_allocated() / 2**20, 1),
+    )
+
+
+def _load_gguf_model() -> None:
+    import transcribe_cpp
+
+    gguf_path = GGUF_PATH or (os.path.join(MODEL_DIR, GGUF_FILE) if GGUF_FILE else MODEL_DIR)
+    if not os.path.isfile(gguf_path):
+        raise SystemExit(f"GGUF file not found: {gguf_path}")
+    t0 = time.time()
+    model = transcribe_cpp.Model(gguf_path, backend=TRANSCRIBE_BACKEND)
+    session = model.session()
+
+    # Warm up CUDA graphs / kernels on a 1 s silent buffer (decode + word alignment).
+    silent = np.zeros(SAMPLE_RATE, dtype=np.float32)
+    for ts_kind in ("none", "word"):
+        try:
+            session.run(silent, language="en", timestamps=ts_kind, transcript_style=DEFAULT_TRANSCRIPT_MODE)
+        except Exception as exc:  # warmup must never keep the server from starting
+            print(f"warmup (timestamps={ts_kind}) skipped: {exc!r}", flush=True)
+
+    app_state["backend"] = "gguf"
+    app_state["model"] = model
+    app_state["session"] = session
+    app_state["gguf_mib"] = round(os.path.getsize(gguf_path) / 2**20, 1)
+    app_state["loaded_s"] = round(time.time() - t0, 2)
+    app_state["alignment_backend"] = f"transcribe.cpp-{TRANSCRIBE_BACKEND}-f32"
+    print(
+        f"loaded {os.path.basename(gguf_path)} (preset {PRESET}, backend=gguf/{TRANSCRIBE_BACKEND}, "
+        f"{app_state['gguf_mib']} MiB) in {app_state['loaded_s']}s",
+        flush=True,
+    )
+
+
+def _load_pytorch_model() -> None:
+    import torch
     from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
 
-    try:  # fail at startup, not on every request, when the configured defaults are invalid
-        resolve_language(DEFAULT_LANGUAGE)
-        resolve_mode(None)
-    except HTTPException as exc:
-        raise SystemExit(f"invalid DEFAULT_LANGUAGE / DEFAULT_TRANSCRIPT_MODE: {exc.detail}")
     t0 = time.time()
     dtype = torch_dtype()
     alignment_backend = ensure_alignment_backend()
@@ -226,17 +300,47 @@ def load_model() -> None:
         except Exception as exc:  # warmup must never keep the server from starting
             print(f"warmup (alignment={want_alignment}) skipped: {exc!r}", flush=True)
     torch.cuda.synchronize()
+    app_state["backend"] = "pytorch"
     app_state["processor"] = processor
     app_state["model"] = model
     app_state["loaded_s"] = round(time.time() - t0, 2)
     app_state["alignment_backend"] = alignment_backend
-    print(f"loaded {MODEL_ID} (preset {PRESET}, align={alignment_backend}) in {app_state['loaded_s']}s", flush=True)
+    print(f"loaded {MODEL_ID} (preset {PRESET}, backend=pytorch, align={alignment_backend}) in {app_state['loaded_s']}s", flush=True)
+
+
+def load_model() -> None:
+    try:  # fail at startup, not on every request, when the configured defaults are invalid
+        resolve_language(DEFAULT_LANGUAGE)
+        resolve_mode(None)
+    except HTTPException as exc:
+        raise SystemExit(f"invalid DEFAULT_LANGUAGE / DEFAULT_TRANSCRIPT_MODE: {exc.detail}")
+    if BACKEND == "gguf":
+        _load_gguf_model()
+    elif BACKEND == "pytorch":
+        _load_pytorch_model()
+    else:
+        raise SystemExit(f"unsupported BACKEND={BACKEND!r}; expected 'gguf' or 'pytorch'")
+
+
+def close_model() -> None:
+    if app_state.get("backend") == "gguf":
+        for key in ("session", "model"):
+            obj = app_state.get(key)
+            if obj is not None and hasattr(obj, "close"):
+                try:
+                    obj.close()
+                except Exception:
+                    pass
+            app_state[key] = None
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     load_model()
-    yield
+    try:
+        yield
+    finally:
+        close_model()
 
 
 app = FastAPI(title="cohere-transcribe-2-spark", lifespan=lifespan)
@@ -355,14 +459,76 @@ def word_entries(aligned: Any, offset: float) -> list[dict[str, Any]]:
     return words
 
 
-def transcribe_sync(
+def gguf_word_entries(raw_words: Any, offset: float) -> list[dict[str, Any]]:
+    """Turns transcribe_cpp Result.words (millisecond t0_ms/t1_ms) into [{"word", "start", "end"}] shifted by offset."""
+    words: list[dict[str, Any]] = []
+    for w in raw_words or ():
+        text = str(getattr(w, "text", "")).strip()
+        if not text:
+            continue
+        start = round(float(getattr(w, "t0_ms", 0)) / 1000.0 + offset, 3)
+        end = round(float(getattr(w, "t1_ms", 0)) / 1000.0 + offset, 3)
+        if end < start:
+            end = start
+        words.append({"word": text, "start": start, "end": end})
+    return words
+
+
+def _transcribe_sync_gguf(
     chunks: list[tuple[float, float, np.ndarray]],
     language: Optional[str],
     mode: str,
     want_words: bool,
     batch_size: int,
 ) -> dict[str, Any]:
-    """Transcribes pre-split chunks in GPU batches; returns text, per-chunk segments and (optionally) native word timestamps."""
+    session = app_state["session"]
+    ts_kind = "word" if want_words else "none"
+    segments: list[dict[str, Any]] = []
+    words: list[dict[str, Any]] = []
+    detected_lang: Optional[str] = None
+
+    with infer_lock:
+        for i in range(0, len(chunks), batch_size):
+            batch = chunks[i: i + batch_size]
+            waves = [np.ascontiguousarray(c[2], dtype=np.float32) for c in batch]
+            if len(waves) == 1:
+                results = [session.run(waves[0], language=language, timestamps=ts_kind, transcript_style=mode)]
+            else:
+                results = session.run_batch(waves, language=language, timestamps=ts_kind, transcript_style=mode)
+
+            for k, ((start_s, end_s, _), res) in enumerate(zip(batch, results)):
+                text = (getattr(res, "text", "") or "").strip()
+                if not detected_lang:
+                    cand = (getattr(res, "language", "") or "").strip().lower()
+                    if cand in LANG_NAMES:
+                        detected_lang = cand
+                seg_words = gguf_word_entries(getattr(res, "words", ()), start_s) if want_words else []
+                words.extend(seg_words)
+                segments.append({
+                    "id": i + k,
+                    "start": seg_words[0]["start"] if seg_words else start_s,
+                    "end": seg_words[-1]["end"] if seg_words else end_s,
+                    "text": text,
+                })
+
+    return {
+        "text": join_texts([s["text"] for s in segments]),
+        "segments": segments,
+        "words": words,
+        "language": detected_lang,
+        "alignment_error": None,
+    }
+
+
+def _transcribe_sync_pytorch(
+    chunks: list[tuple[float, float, np.ndarray]],
+    language: Optional[str],
+    mode: str,
+    want_words: bool,
+    batch_size: int,
+) -> dict[str, Any]:
+    import torch
+
     processor = app_state["processor"]
     model = app_state["model"]
     dtype = torch_dtype()
@@ -419,8 +585,22 @@ def transcribe_sync(
         "text": join_texts([s["text"] for s in segments]),
         "segments": segments,
         "words": words,
+        "language": None,
         "alignment_error": align_error,
     }
+
+
+def transcribe_sync(
+    chunks: list[tuple[float, float, np.ndarray]],
+    language: Optional[str],
+    mode: str,
+    want_words: bool,
+    batch_size: int,
+) -> dict[str, Any]:
+    """Transcribes pre-split chunks in GPU batches; returns text, per-chunk segments and (optionally) native word timestamps."""
+    if app_state["backend"] == "gguf":
+        return _transcribe_sync_gguf(chunks, language, mode, want_words, batch_size)
+    return _transcribe_sync_pytorch(chunks, language, mode, want_words, batch_size)
 
 
 def cues_from_result(result: dict[str, Any]) -> list[dict[str, Any]]:
@@ -487,7 +667,7 @@ def parse_granularities(*groups: Any) -> set[str]:
 
 async def run_transcription(audio: np.ndarray, lang: Optional[str], mode: str, want_words: bool, batch_size: int, chunk_seconds: float) -> dict[str, Any]:
     if len(audio) / SAMPLE_RATE < 0.1:
-        return {"text": "", "segments": [], "words": [], "alignment_error": None}
+        return {"text": "", "segments": [], "words": [], "language": None, "alignment_error": None}
     chunks = split_on_silence(audio, chunk_seconds)
     async with gpu_lock:
         return await asyncio.to_thread(transcribe_sync, chunks, lang, mode, want_words, batch_size)
@@ -497,18 +677,21 @@ async def run_transcription(audio: np.ndarray, lang: Optional[str], mode: str, w
 def health():
     if app_state["model"] is None:
         raise HTTPException(status_code=503, detail="model loading")
+    alloc_mib, peak_mib = _cuda_memory_stats()
     return {
         "status": "ok",
         "preset": PRESET,
+        "backend": app_state["backend"],
         "model": MODEL_ID,
+        "gguf_file": GGUF_FILE if app_state["backend"] == "gguf" else None,
         "served_name": SERVED_NAME,
         "dtype": DTYPE_STR,
         "alignment_backend": app_state["alignment_backend"],
         "load_seconds": app_state["loaded_s"],
         "running": app_state["running"],
         "requests_total": app_state["requests_total"],
-        "cuda_allocated_mib": round(torch.cuda.memory_allocated() / 2**20, 1),
-        "cuda_peak_mib": round(torch.cuda.max_memory_allocated() / 2**20, 1),
+        "cuda_allocated_mib": alloc_mib,
+        "cuda_peak_mib": peak_mib,
         "defaults": {
             "language": DEFAULT_LANGUAGE or "auto",
             "transcript_mode": DEFAULT_TRANSCRIPT_MODE,
@@ -520,13 +703,16 @@ def health():
 
 @app.get("/v1/models", dependencies=[Depends(check_key)])
 def models():
-    return {
-        "object": "list",
-        "data": [
-            {"id": SERVED_NAME, "object": "model", "owned_by": "cohere"},
-            {"id": MODEL_ID, "object": "model", "owned_by": "cohere"},
-        ],
-    }
+    ids = [SERVED_NAME, MODEL_ID]
+    if app_state["backend"] == "gguf" and GGUF_FILE:
+        ids.append(GGUF_FILE)
+    seen: set[str] = set()
+    data = []
+    for mid in ids:
+        if mid and mid not in seen:
+            seen.add(mid)
+            data.append({"id": mid, "object": "model", "owned_by": "cohere"})
+    return {"object": "list", "data": data}
 
 
 @app.post("/v1/audio/transcriptions", dependencies=[Depends(check_key)])
@@ -578,9 +764,10 @@ async def transcriptions(
     if response_format == "vtt":
         return PlainTextResponse(to_vtt(cues_from_result(result)))
     if response_format == "verbose_json":
+        res_lang = lang or result.get("language")
         return {
             "task": "transcribe",
-            "language": LANG_NAMES[lang].lower() if lang else None,
+            "language": LANG_NAMES[res_lang].lower() if res_lang in LANG_NAMES else None,
             "duration": round(duration, 3),
             "text": result["text"],
             "segments": result["segments"],

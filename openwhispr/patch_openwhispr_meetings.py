@@ -17,7 +17,7 @@ without it the patched fetch() sends no Authorization header, so a direct Cohere
 Transcribe 2 server without API_KEY works with zero auth.
 
 Examples (run against your Cohere Transcribe 2 server on a DGX Spark or any NVIDIA CUDA GPU host;
-use --model cohere-transcribe-2 when the server runs PRESET=full):
+default model is cohere-transcribe-2 for PRESET=q4-mixed / PRESET=full; pass --model cohere-transcribe-2-nano for PRESET=nano):
   python openwhispr/patch_openwhispr_meetings.py --url http://<server-ip>:8105/v1
   python openwhispr/patch_openwhispr_meetings.py --url http://<server-ip>:8105/v1 --api-key "$COHERE_API_KEY"
   python openwhispr/patch_openwhispr_meetings.py --verify
@@ -44,7 +44,7 @@ DEFAULT_TARGET = (
     / "Programs"
     / "OpenWhispr"
 )
-DEFAULT_MODEL = "cohere-transcribe-2-nano"
+DEFAULT_MODEL = "cohere-transcribe-2"
 
 
 class PatchError(RuntimeError):

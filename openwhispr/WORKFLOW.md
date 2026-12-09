@@ -2,7 +2,7 @@
 
 This guide documents a **100% self-hosted, zero-cloud** OpenWhispr setup:
 
-1. **Cohere Transcribe 2** (`:8105`) on a DGX Spark or any NVIDIA CUDA GPU machine, used for multilingual speech-to-text across dictation, uploads and live meeting recording. `PRESET=nano` (default, `CohereLabs/cohere-transcribe-2.0-nano`, 450M, ~927 MiB VRAM, model name `cohere-transcribe-2-nano`) is the everyday choice. `PRESET=full` (`CohereLabs/cohere-transcribe-2.0`, 2.0B, ~4.17 GiB VRAM, model name `cohere-transcribe-2`) is the opt-in upgrade for noisy and code-switched calls: `PRESET=full ./start.sh restart`.
+1. **Cohere Transcribe 2.0** (`:8105`) on a DGX Spark or any NVIDIA CUDA GPU machine, used for multilingual speech-to-text across dictation, uploads and live meeting recording. `PRESET=q4-mixed` (default, `devopsfortunato/cohere-transcribe-2.0-GGUF` / `cohere-transcribe-2.0-Q8_0-FFN-Q4_K.gguf`, 2.15B, 1.53 GiB GGUF via `transcribe.cpp` CUDA, model name `cohere-transcribe-2`) gives BF16-equivalent WER and 0.0 ms p95 word-timestamp drift. Switch presets anytime with `PRESET=q4|q8|nano|full ./start.sh restart`.
 2. **An optional local LLM** for Note Formatting, Agents and Translation: OpenWhispr's built-in on-device `llama.cpp`, or any self-hosted OpenAI-compatible server (Ollama, vLLM, llama-server, TensorFold, LM Studio).
 
 OpenWhispr connects to Cohere Transcribe 2 directly. No gateway is required.
@@ -14,7 +14,7 @@ OpenWhispr connects to Cohere Transcribe 2 directly. No gateway is required.
 ```text
  Desktop (Windows / macOS / Linux)                 GPU server (DGX Spark or any NVIDIA CUDA GPU)
 ┌──────────────────────────────────────────┐      ┌──────────────────────────────────────────┐
-│ OpenWhispr Desktop                       │      │ Cohere Transcribe 2 (:8105, ~1 GiB nano) │
+│ OpenWhispr Desktop                       │      │ Cohere Transcribe 2 (:8105, 1.53 GiB Q4) │
 │  ├─ Push-to-talk Dictation ──────────────┤      │  POST /v1/audio/transcriptions           │
 │  ├─ Live Note Recording (meetings) *     ├─────►│  http://<server-ip>:8105/v1              │
 │  └─ File Uploads ────────────────────────┤      └──────────────────────────────────────────┘
@@ -47,9 +47,9 @@ Self-hosted Live Note Recording is now merged into upstream `OpenWhispr/openwhis
 - **Option B: Legacy binary patcher for installed Windows releases (`v1.12.2`-`v1.12.5`).** Finds the hashed renderer assets inside `resources/app.asar`, unlocks `self-hosted` Note Recording in a side-by-side user install (`%LOCALAPPDATA%\Programs\OpenWhispr`) and updates the `OpenWhispr.exe` ASAR header SHA-256 integrity hash, without touching `C:\Program Files\OpenWhispr`. See `patch_openwhispr_meetings.py`:
 
   ```powershell
-  python openwhispr/patch_openwhispr_meetings.py --url http://<server-ip>:8105/v1 --model cohere-transcribe-2-nano
+  python openwhispr/patch_openwhispr_meetings.py --url http://<server-ip>:8105/v1 --model cohere-transcribe-2
   python openwhispr/patch_openwhispr_meetings.py --verify
-  # add --api-key <key> only if the server sets API_KEY; use --model cohere-transcribe-2 with PRESET=full
+  # add --api-key <key> only if the server sets API_KEY; use --model cohere-transcribe-2-nano with PRESET=nano
   ```
 
 ---
@@ -70,11 +70,11 @@ Start the server first (`./start.sh` on the GPU machine), then point all three S
 
 | Surface | Mode | Provider | Base URL | Model |
 | --- | --- | --- | --- | --- |
-| **Dictation** | `self-hosted` | `custom` | `http://<server-ip>:8105/v1` | `cohere-transcribe-2-nano` |
-| **Live Note Recording (Meetings)** * | `self-hosted` | `custom` | `http://<server-ip>:8105/v1` | `cohere-transcribe-2-nano` |
-| **Uploads** | `self-hosted` | `custom` | `http://<server-ip>:8105/v1` | `cohere-transcribe-2-nano` |
+| **Dictation** | `self-hosted` | `custom` | `http://<server-ip>:8105/v1` | `cohere-transcribe-2` |
+| **Live Note Recording (Meetings)** * | `self-hosted` | `custom` | `http://<server-ip>:8105/v1` | `cohere-transcribe-2` |
+| **Uploads** | `self-hosted` | `custom` | `http://<server-ip>:8105/v1` | `cohere-transcribe-2` |
 
-\* Native on OpenWhispr `main` (`e66aa81`+) and releases after `v1.12.5`; older `v1.12.2`-`v1.12.5` installs require Option B. The API key is optional and only needed when the server sets `API_KEY`. With `PRESET=full` the model name is `cohere-transcribe-2`.
+\* Native on OpenWhispr `main` (`e66aa81`+) and releases after `v1.12.5`; older `v1.12.2`-`v1.12.5` installs require Option B. The API key is optional and only needed when the server sets `API_KEY`. With `PRESET=nano` the model name is `cohere-transcribe-2-nano`.
 
 Recommended dictation ergonomics:
 - **Hotkey:** `Shift+Tab` in `push` (push-to-talk) mode.
@@ -112,7 +112,7 @@ The companion CLI [`../tools/meeting_notes.py`](../tools/meeting_notes.py) integ
 ```bash
 # Speech-to-text server (default http://127.0.0.1:8105/v1; alias COHERE_STT_URL)
 export STT_URL="http://<server-ip>:8105/v1"
-# export STT_MODEL="cohere-transcribe-2"   # only with PRESET=full (default: cohere-transcribe-2-nano)
+# export STT_MODEL="cohere-transcribe-2-nano" # only with PRESET=nano (default: cohere-transcribe-2)
 # export STT_API_KEY="..."                 # only if the server sets API_KEY
 
 # Optional note generation with any OpenAI-compatible local LLM

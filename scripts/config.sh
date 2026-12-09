@@ -1,5 +1,5 @@
 # Shared settings for start.sh, stop.sh and scripts/*.sh. A setting's value comes from the first of these that sets it:
-#   1. the environment: `PORT=8105 ./start.sh`, `PRESET=full ./start.sh restart`, `PULL=0 scripts/prepare.sh`
+#   1. the environment: `PORT=8105 ./start.sh`, `PRESET=nano ./start.sh restart`, `PRESET=full ./start.sh restart`
 #   2. ./.env (KEY=value lines, read, never run)
 if [[ -f .env ]]; then
   while IFS= read -r _line || [[ -n "$_line" ]]; do
@@ -15,26 +15,59 @@ if [[ -f .env ]]; then
 fi
 unset _line _key _value
 
-# Preset: which Cohere Transcribe 2 checkpoint to serve.
-#   nano  CohereLabs/cohere-transcribe-2.0-nano  450M, ~0.9 GiB of GPU memory (default)
-#   full  CohereLabs/cohere-transcribe-2.0       2.0B, ~4.2 GiB of GPU memory (best on noisy and code-switched audio)
-# Switch with `PRESET=full ./start.sh restart`: start.sh notices the new checkpoint, downloads and verifies it
+# Preset: which Cohere Transcribe 2 checkpoint & backend to serve.
+#   q4-mixed  devopsfortunato/cohere-transcribe-2.0-GGUF  2.15B Q8_0 + Q4_K encoder FFNs, 1.53 GiB GGUF (default)
+#   q4        devopsfortunato/cohere-transcribe-2.0-GGUF  2.15B standard Q4_K_M,          1.31 GiB GGUF
+#   q8        devopsfortunato/cohere-transcribe-2.0-GGUF  2.15B uniform Q8_0,             2.19 GiB GGUF
+#   nano      CohereLabs/cohere-transcribe-2.0-nano       450M BF16 PyTorch,              ~0.9 GiB VRAM
+#   full      CohereLabs/cohere-transcribe-2.0            2.15B BF16 PyTorch,             ~4.2 GiB VRAM
+# Switch with `PRESET=<name> ./start.sh restart`: start.sh notices the new checkpoint, downloads and verifies it
 # (scripts/prepare.sh) and reuses the Docker image, so nothing is rebuilt. Explicit MODEL_ID, MODEL_REVISION,
-# SERVED_NAME, MEM_LIMIT, MEM_NEED_GIB, MEM_FLOOR_GIB, WEIGHTS_GIB and MIN_FREE_GB values always win over the preset.
-PRESET="${PRESET:-nano}"
+# GGUF_FILE, BACKEND, SERVED_NAME, MEM_LIMIT, MEM_NEED_GIB, MEM_FLOOR_GIB, WEIGHTS_GIB and MIN_FREE_GB always win.
+PRESET="${PRESET:-q4-mixed}"
 case "$PRESET" in
+  q4-mixed)
+    _p_backend=gguf
+    _p_model=devopsfortunato/cohere-transcribe-2.0-GGUF
+    _p_rev=6116912e38eeb11eca8382fa44f57417b4bddfa2
+    _p_gguf=cohere-transcribe-2.0-Q8_0-FFN-Q4_K.gguf
+    _p_dtype=q8_0-ffn-q4_k
+    _p_name=cohere-transcribe-2
+    _p_limit=6g; _p_need=3; _p_floor=2; _p_weights=1.5; _p_disk=4 ;;
+  q4)
+    _p_backend=gguf
+    _p_model=devopsfortunato/cohere-transcribe-2.0-GGUF
+    _p_rev=6116912e38eeb11eca8382fa44f57417b4bddfa2
+    _p_gguf=cohere-transcribe-2.0-Q4_K_M.gguf
+    _p_dtype=q4_k_m
+    _p_name=cohere-transcribe-2-q4
+    _p_limit=6g; _p_need=3; _p_floor=2; _p_weights=1.3; _p_disk=4 ;;
+  q8)
+    _p_backend=gguf
+    _p_model=devopsfortunato/cohere-transcribe-2.0-GGUF
+    _p_rev=6116912e38eeb11eca8382fa44f57417b4bddfa2
+    _p_gguf=cohere-transcribe-2.0-Q8_0.gguf
+    _p_dtype=q8_0
+    _p_name=cohere-transcribe-2-q8
+    _p_limit=8g; _p_need=4; _p_floor=3; _p_weights=2.2; _p_disk=6 ;;
   nano)
+    _p_backend=pytorch
     _p_model=CohereLabs/cohere-transcribe-2.0-nano
     _p_rev=5c711e69110b7a9759876fe2e1ad4d831ab7bdc8
+    _p_gguf=
+    _p_dtype=bf16
     _p_name=cohere-transcribe-2-nano
-    _p_limit=6g; _p_need=3; _p_floor=2; _p_weights=1; _p_disk=5 ;;
+    _p_limit=6g; _p_need=3; _p_floor=2; _p_weights=0.9; _p_disk=5 ;;
   full)
+    _p_backend=pytorch
     _p_model=CohereLabs/cohere-transcribe-2.0
     _p_rev=48365bd792a8542f8a833ee468c261106a9dc80d
+    _p_gguf=
+    _p_dtype=bf16
     _p_name=cohere-transcribe-2
-    _p_limit=12g; _p_need=7; _p_floor=5; _p_weights=4; _p_disk=12 ;;
+    _p_limit=12g; _p_need=7; _p_floor=5; _p_weights=4.2; _p_disk=12 ;;
   *)
-    printf '[%s] ERROR: PRESET is "nano" (450M, default) or "full" (2.0B), not "%s". Example: PRESET=full ./start.sh restart\n' \
+    printf '[%s] ERROR: PRESET is "q4-mixed" (default, 1.53 GiB), "q4" (1.31 GiB), "q8" (2.19 GiB), "nano" (450M BF16), or "full" (2.15B BF16), not "%s".\n' \
       "$(basename "$0")" "$PRESET" >&2
     exit 1 ;;
 esac
@@ -46,8 +79,11 @@ _pin=1; [[ -z "${MODEL_ID:-}" ]] || _pin=0
 MODEL_REVISION="${MODEL_REVISION:-}"
 unset _pin
 
-DTYPE="${DTYPE:-bf16}"
+BACKEND="${BACKEND:-$_p_backend}"
+GGUF_FILE="${GGUF_FILE:-$_p_gguf}"
+DTYPE="${DTYPE:-$_p_dtype}"
 WEIGHTS_GIB="${WEIGHTS_GIB:-$_p_weights}"
+TRANSCRIBE_BACKEND="${TRANSCRIBE_BACKEND:-cuda}"
 
 # Serving & endpoint defaults.
 SERVED_NAME="${SERVED_NAME:-$_p_name}"
@@ -71,23 +107,24 @@ DEFAULT_LANGUAGE="${DEFAULT_LANGUAGE:-}"
 DEFAULT_TRANSCRIPT_MODE="${DEFAULT_TRANSCRIPT_MODE:-clean}"
 
 # Container & base image settings.
-# nvcr.io/nvidia/pytorch:26.07-py3 is a multi-arch (aarch64 DGX Spark, x86_64) CUDA PyTorch image. The build adds
-# transformers from the Hugging Face main branch (CohereAsrV2ForConditionalGeneration is not in a release yet) with
-# --no-deps, so the CUDA PyTorch build stays intact. Any NVIDIA CUDA GPU works: the nano preset needs ~1 GiB of
-# VRAM and the full preset ~4.2 GiB. Override BASE_IMAGE with any CUDA PyTorch image
-# (for example pytorch/pytorch:*-cuda*-cudnn*-runtime) if you prefer.
+# nvcr.io/nvidia/pytorch:26.07-py3 is a multi-arch (aarch64 DGX Spark, x86_64) CUDA image. The build compiles
+# handy-computer/transcribe.cpp (shared libtranscribe.so with CUDA + Python bindings) for the GGUF presets
+# (q4-mixed default, q4, q8) and installs transformers from main with --no-deps for the PyTorch presets (nano, full).
+# Override BASE_IMAGE with any CUDA PyTorch image if you prefer, and CUDA_ARCHS to target specific SM architectures.
 BASE_IMAGE="${BASE_IMAGE:-nvcr.io/nvidia/pytorch:26.07-py3}"
-IMAGE="${IMAGE:-cohere-transcribe-2:v1}"
+IMAGE="${IMAGE:-cohere-transcribe-2:v2}"
 CONTAINER_NAME="${CONTAINER_NAME:-cohere-transcribe-2}"
 MEM_LIMIT="${MEM_LIMIT:-$_p_limit}"
+TRANSCRIBE_CPP_REV="${TRANSCRIBE_CPP_REV:-fcdf11ce393741db1bf7a84c9d3b6d74c6684866}"
+CUDA_ARCHS="${CUDA_ARCHS:-}"
 
 # Memory & disk guards.
-# The nano preset takes ~0.9 GiB on the GPU, so it can run alongside other GPU workloads (an LLM server, for example).
+# The default q4-mixed preset takes ~1.53 GiB of weights on the GPU, so it runs comfortably alongside a local LLM server.
 MEM_NEED_GIB="${MEM_NEED_GIB:-$_p_need}"
 MEM_FLOOR_GIB="${MEM_FLOOR_GIB:-$_p_floor}"
 MIN_FREE_GB="${MIN_FREE_GB:-$_p_disk}"
 IMAGE_FREE_GB="${IMAGE_FREE_GB:-10}"
-unset _p_model _p_rev _p_name _p_limit _p_need _p_floor _p_weights _p_disk
+unset _p_backend _p_model _p_rev _p_gguf _p_dtype _p_name _p_limit _p_need _p_floor _p_weights _p_disk
 
 # Cache & state directories.
 # Default to the standard Hugging Face cache (~/.cache/huggingface). An existing ~/.cache/speech-spark/hf is reused
@@ -127,13 +164,13 @@ model_sub() {
   echo "hub/models--${MODEL_ID//\//--}/snapshots/$(snapshot_rev)"
 }
 
-# The marker records PRESET and MODEL_ID@rev next to the image id and app hash. A different preset or checkpoint
-# makes ./start.sh run scripts/prepare.sh again, which downloads and verifies the checkpoint but skips the image build.
+# The marker records PRESET, BACKEND, MODEL_ID@rev and GGUF_FILE next to the image id and app hash.
+# Switching presets triggers scripts/prepare.sh to fetch/verify the checkpoint while skipping the image build.
 PREPARED_MARKER="$STATE_DIR/prepared"
 prepared_state() {
   local hash label rev
   hash=$(image_hash)
   label=$(docker image inspect -f '{{.Id}}' "$IMAGE" 2>/dev/null || echo missing)
   rev=$(snapshot_rev)
-  echo "preset=$PRESET model=$MODEL_ID@$rev image=$label app=$hash"
+  echo "preset=$PRESET backend=$BACKEND model=$MODEL_ID@$rev file=${GGUF_FILE:-safetensors} image=$label app=$hash"
 }

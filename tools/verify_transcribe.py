@@ -14,7 +14,7 @@ word-timestamp checks only validate the response shape. Pass --wav with real spe
 Usage:
   python3 tools/verify_transcribe.py                                 # http://127.0.0.1:8105 (env: STT_URL)
   python3 tools/verify_transcribe.py --url http://<server-ip>:8105   # direct, no auth unless the server sets API_KEY
-  python3 tools/verify_transcribe.py --url http://<server-ip>:8105 --model cohere-transcribe-2   # when running PRESET=full
+  python3 tools/verify_transcribe.py --url http://<server-ip>:8105 --model cohere-transcribe-2-nano   # when running PRESET=nano
   python3 tools/verify_transcribe.py --url http://<server-ip>:8105 --api-key "$COHERE_API_KEY"
   python3 tools/verify_transcribe.py --url http://<proxy-host>:4000/v1 --api-key "$LITELLM_API_KEY" --litellm   # optional proxy test
   python3 tools/verify_transcribe.py --wav sample.wav --language en
@@ -134,7 +134,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--url", default=os.environ.get("COHERE_STT_URL") or os.environ.get("STT_URL") or "http://127.0.0.1:8105", help="Server base URL, with or without /v1 (env: COHERE_STT_URL / STT_URL; default: http://127.0.0.1:8105)")
     ap.add_argument("--api-key", default=default_key, help="Optional Bearer token, only if the server sets API_KEY (env: COHERE_API_KEY / STT_API_KEY / API_KEY / LITELLM_API_KEY)")
-    ap.add_argument("--model", default=os.environ.get("COHERE_STT_MODEL") or os.environ.get("STT_MODEL") or os.environ.get("SERVED_NAME") or "cohere-transcribe-2-nano", help="Model ID to test (cohere-transcribe-2-nano, or cohere-transcribe-2 with PRESET=full)")
+    ap.add_argument("--model", default=os.environ.get("COHERE_STT_MODEL") or os.environ.get("STT_MODEL") or os.environ.get("SERVED_NAME") or "cohere-transcribe-2", help="Model ID to test (default: cohere-transcribe-2 for PRESET=q4-mixed/full; cohere-transcribe-2-nano for PRESET=nano)")
     ap.add_argument("--wav", default="", help="Optional path to a real audio file (default: synthetic 0.8s 16kHz tone)")
     ap.add_argument("--language", default="", help="Optional language for the transcription requests (ISO code or English name; default: auto-detect)")
     ap.add_argument("--skip-health", action="store_true", help="Skip GET /health (useful behind gateways)")

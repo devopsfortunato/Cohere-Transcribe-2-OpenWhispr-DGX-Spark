@@ -7,7 +7,7 @@
 <p align="center">
   <sub>by <a href="https://github.com/devopsfortunato">devopsfortunato</a></sub>
   <br>
-  <sub><b>Cohere Transcribe 2</b> (Nano 450M, ~0.9 GiB VRAM · 2.0B, ~4.2 GiB VRAM · or 1.3-1.5 GiB GGUF quants · 14 languages · 10 ms word timestamps) on a DGX Spark or any NVIDIA CUDA GPU · <b>OpenWhispr Desktop</b> 100% local voice &amp; live meetings (now merged upstream in <a href="https://github.com/OpenWhispr/openwhispr/pull/3668">OpenWhispr#3668</a>)</sub>
+  <sub><b>Cohere Transcribe 2.0</b> (Default: 2.15B <b>Q8_0-FFN-Q4_K GGUF</b>, 1.53 GiB via <code>transcribe.cpp</code> CUDA · plus <code>q4</code>, <code>q8</code>, <code>nano</code>, <code>full</code> presets · 14 languages · 10 ms word timestamps) on a DGX Spark or any NVIDIA CUDA GPU · <b>OpenWhispr Desktop</b> 100% local voice &amp; live meetings (merged upstream in <a href="https://github.com/OpenWhispr/openwhispr/pull/3668">OpenWhispr#3668</a>)</sub>
 </p>
 
 <p align="center">
@@ -15,12 +15,15 @@
   <a href="https://github.com/devopsfortunato/Cohere-Transcribe-2-OpenWhispr-DGX-Spark/releases/latest"><img src="https://img.shields.io/github/v/release/devopsfortunato/Cohere-Transcribe-2-OpenWhispr-DGX-Spark?display_name=tag&amp;sort=semver" alt="Latest Release"></a>
 </p>
 
-Host **[Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano)** (`CohereAsrV2ForConditionalGeneration`, 14 languages, Apache 2.0) on an **NVIDIA DGX Spark** or **any NVIDIA CUDA GPU machine**, then point **[OpenWhispr](https://github.com/OpenWhispr/openwhispr)** on your desktop (Windows, macOS or Linux) straight at `http://<server-ip>:8105/v1` for **100% self-hosted dictation, file uploads and live meeting Note Recording**. No cloud calls and no gateway are required.
+Host **[Cohere Transcribe 2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0)** (2.15B, 14 languages, Apache 2.0) on an **NVIDIA DGX Spark** or **any NVIDIA CUDA GPU machine**, then point **[OpenWhispr](https://github.com/OpenWhispr/openwhispr)** on your desktop (Windows, macOS or Linux) straight at `http://<server-ip>:8105/v1` for **100% self-hosted dictation, file uploads and live meeting Note Recording**. No cloud calls and no gateway are required.
 
-- **Two presets, one image (`PRESET=nano` is the default):**
-  - **`PRESET=nano`** (`CohereLabs/cohere-transcribe-2.0-nano`, rev `5c711e69`, 450M, **~927 MiB VRAM**, served as `cohere-transcribe-2-nano`): the everyday choice. Fast and small enough to share a GPU with a local LLM server.
-  - **`PRESET=full`** (`CohereLabs/cohere-transcribe-2.0`, rev `48365bd7`, 2.0B, **~4.17 GiB VRAM**, served as `cohere-transcribe-2`): opt-in with `PRESET=full ./start.sh restart`. Best for noisy and code-switched calls.
-  - Switching presets downloads and verifies the other checkpoint but **never rebuilds the Docker image**.
+- **Five presets, one image (`PRESET=q4-mixed` is the default):**
+  - **`PRESET=q4-mixed` *(default)*** (`devopsfortunato/cohere-transcribe-2.0-GGUF` / `cohere-transcribe-2.0-Q8_0-FFN-Q4_K.gguf`, 2.15B selective mixed-precision, **1.53 GiB** via `transcribe.cpp` CUDA, served as `cohere-transcribe-2`): full 2.15B BF16-equivalent WER and **0.0 / 0.0 ms** word-timestamp drift at 2.64x smaller size than BF16.
+  - **`PRESET=q4`** (`cohere-transcribe-2.0-Q4_K_M.gguf`, **1.31 GiB**, served as `cohere-transcribe-2-q4`): standard `Q4_K_M` GGUF, saves another 229 MiB.
+  - **`PRESET=q8`** (`cohere-transcribe-2.0-Q8_0.gguf`, **2.19 GiB**, served as `cohere-transcribe-2-q8`): uniform `Q8_0` GGUF.
+  - **`PRESET=nano`** (`CohereLabs/cohere-transcribe-2.0-nano`, 450M BF16 PyTorch, **~927 MiB VRAM**, served as `cohere-transcribe-2-nano`): smallest footprint and fastest raw compute.
+  - **`PRESET=full`** (`CohereLabs/cohere-transcribe-2.0`, 2.15B BF16 PyTorch, **~4.17 GiB VRAM**, served as `cohere-transcribe-2`): reference unquantized BF16 checkpoint.
+  - Switching presets (`PRESET=q4 ./start.sh restart`, `PRESET=nano ./start.sh restart`, etc.) downloads and verifies only the selected checkpoint and **never rebuilds the Docker image**.
 - **Model features (both presets):**
   - 14 languages (`ar de el en es fr it ja ko nl pl pt vi zh`) with automatic language detection or a forced language.
   - `clean` (drops fillers and repeated words) and `verbatim` transcripts.
@@ -92,7 +95,7 @@ transcribe-quantize \
   Desktop (Windows / macOS / Linux)                 GPU server (DGX Spark or any NVIDIA CUDA GPU)
 ┌──────────────────────────────────────────┐      ┌──────────────────────────────────────────┐
 │ OpenWhispr Desktop                       │      │ Cohere Transcribe 2 container            │
-│  ├─ Push-to-talk Dictation ──────────────┤      │  PRESET=nano (~0.9 GiB) or full (~4 GiB) │
+│  ├─ Push-to-talk Dictation ──────────────┤      │  PRESET=q4-mixed (1.53 GiB GGUF, default)│
 │  ├─ Live Note Recording (meetings) *     ├─────►│  POST /v1/audio/transcriptions           │
 │  └─ File Uploads ────────────────────────┤ HTTP │  http://<server-ip>:8105/v1              │
 │                                          │      └──────────────────────────────────────────┘
@@ -125,9 +128,10 @@ In short: stock OpenWhispr `main` (and releases after `v1.12.5`) now works out o
 
 - **Server (DGX Spark or any NVIDIA CUDA GPU machine, `aarch64` or `x86_64`):**
   - Linux with Docker + NVIDIA Container Toolkit (user in the `docker` group).
-  - `PRESET=nano`: about 1 GiB of free VRAM, ~3 GiB `MemAvailable` and ~5 GB free disk under `$HF_CACHE`.
-  - `PRESET=full`: about 4.2 GiB of free VRAM, ~7 GiB `MemAvailable` and ~12 GB free disk under `$HF_CACHE`.
-  - The default `BASE_IMAGE` is `nvcr.io/nvidia/pytorch:26.07-py3` (multi-arch). Any CUDA-enabled PyTorch image works via `BASE_IMAGE=...`. The image build installs `transformers` from the Hugging Face `main` branch (`pip install --no-deps`, so the CUDA PyTorch build stays intact) because Cohere ASR v2 is not in a `transformers` release yet.
+  - `PRESET=q4-mixed` (default): ~1.9 GiB free VRAM, ~3 GiB `MemAvailable` and ~4 GB free disk under `$HF_CACHE`.
+  - `PRESET=q4` / `q8`: ~1.7 GiB / ~2.6 GiB free VRAM and ~4-6 GB free disk.
+  - `PRESET=nano` / `full` (PyTorch BF16): ~1 GiB / ~4.2 GiB free VRAM and ~5-12 GB free disk.
+  - The default `BASE_IMAGE` is `nvcr.io/nvidia/pytorch:26.07-py3` (multi-arch). Any CUDA-enabled PyTorch image works via `BASE_IMAGE=...`. The image build compiles `handy-computer/transcribe.cpp` (`libtranscribe.so` CUDA + Python bindings, targeting the host GPU SM via `CUDA_ARCHS`) for the GGUF presets, and installs `transformers` from `main` (`--no-deps`) for the PyTorch BF16 presets.
 - **Desktop (OpenWhispr client, Windows / macOS / Linux):**
   - OpenWhispr `main` (`e66aa81`+ / releases after `v1.12.5`) works natively for dictation, uploads, and live meetings. Older installed `v1.12.2`-`v1.12.5` Windows releases can still use Option B for live meetings. Requires network access to the server over LAN, VPN or Tailscale.
   - Python 3.10+ for `tools/verify_transcribe.py`, `tools/meeting_notes.py` and Option B's patcher.
@@ -141,18 +145,20 @@ On the GPU server:
 ```bash
 git clone https://github.com/devopsfortunato/Cohere-Transcribe-2-OpenWhispr-DGX-Spark.git
 cd Cohere-Transcribe-2-OpenWhispr-DGX-Spark
-./start.sh                      # PRESET=nano (450M, ~927 MiB VRAM)
-# PRESET=full ./start.sh restart  # opt in to the 2.0B checkpoint (~4.17 GiB VRAM)
+./start.sh                      # PRESET=q4-mixed (default: 2.15B Q8_0-FFN-Q4_K GGUF, 1.53 GiB)
+# PRESET=q4 ./start.sh restart   # 2.15B standard Q4_K_M GGUF (1.31 GiB)
+# PRESET=nano ./start.sh restart # 450M BF16 PyTorch (~0.9 GiB VRAM)
+# PRESET=full ./start.sh restart # 2.15B BF16 PyTorch (~4.2 GiB VRAM)
 ```
 
 On first run, `./start.sh` executes five steps:
-1. Builds the `cohere-transcribe-2:v1` image from `BASE_IMAGE` (`ffmpeg`, `libsndfile1`, `transformers` from `main`, FastAPI, Uvicorn) and verifies PyTorch CUDA + `CohereAsrV2ForConditionalGeneration`.
-2. Downloads the pinned checkpoint of the active preset (`CohereLabs/cohere-transcribe-2.0-nano` at `5c711e69` by default) into `$HF_CACHE/hub` and verifies `config.json` (`model_type == cohere_asr_v2`) and `model.safetensors`.
+1. Builds the `cohere-transcribe-2:v2` image from `BASE_IMAGE` (`ffmpeg`, `libsndfile1`, `transcribe.cpp` CUDA shared library + Python bindings, `transformers` from `main`, FastAPI, Uvicorn) and verifies both `transcribe_cpp` and PyTorch CUDA.
+2. Downloads the pinned checkpoint of the active preset (`devopsfortunato/cohere-transcribe-2.0-GGUF` / `cohere-transcribe-2.0-Q8_0-FFN-Q4_K.gguf` by default) into `$HF_CACHE/hub` and verifies the GGUF header (or `config.json` + `model.safetensors` for PyTorch presets).
 3. Checks port availability and `MemAvailable` (without touching other running GPU containers).
 4. Launches `cohere-transcribe-2` on `HOST:PORT` (default `0.0.0.0:8105`), warms CUDA kernels and reports GPU allocation.
 5. Sends a synthetic WAV to `/v1/audio/transcriptions` to verify end-to-end serving.
 
-Then, on your desktop, set OpenWhispr's self-hosted STT base URL to `http://<server-ip>:8105/v1` with model `cohere-transcribe-2-nano` (`cohere-transcribe-2` when running `PRESET=full`); see [`openwhispr/WORKFLOW.md`](openwhispr/WORKFLOW.md).
+Then, on your desktop, set OpenWhispr's self-hosted STT base URL to `http://<server-ip>:8105/v1` with model `cohere-transcribe-2` (or `cohere-transcribe-2-nano` when running `PRESET=nano`); see [`openwhispr/WORKFLOW.md`](openwhispr/WORKFLOW.md).
 
 > [!WARNING]
 > The server binds to `0.0.0.0` by default so desktops can reach it. On networks you do not fully trust, set `API_KEY` (clients then send it as a Bearer token), bind to a private interface with `HOST=<private-ip>`, or reach the server over a VPN such as Tailscale.
@@ -161,8 +167,11 @@ Common lifecycle commands (override via environment or a `.env` copied from [`.e
 
 ```bash
 ./start.sh restart                               # stop and start again
-PRESET=full ./start.sh restart                   # switch to the 2.0B checkpoint (downloads it once, reuses the image)
-PRESET=nano ./start.sh restart                   # back to the 450M default
+PRESET=q4 ./start.sh restart                     # switch to standard Q4_K_M GGUF (1.31 GiB, reuses the image)
+PRESET=q8 ./start.sh restart                     # switch to uniform Q8_0 GGUF (2.19 GiB)
+PRESET=nano ./start.sh restart                   # switch to 450M BF16 PyTorch (~0.9 GiB VRAM)
+PRESET=full ./start.sh restart                   # switch to 2.15B BF16 PyTorch (~4.2 GiB VRAM)
+PRESET=q4-mixed ./start.sh restart               # back to the 1.53 GiB selective mixed-precision default
 HOST=127.0.0.1 ./start.sh restart                # local only (e.g. behind a reverse proxy or gateway)
 API_KEY=change-me ./start.sh restart             # require "Authorization: Bearer change-me" on /v1/*
 DEFAULT_LANGUAGE=Italian ./start.sh restart      # force a default language instead of auto-detect
@@ -214,7 +223,7 @@ client = OpenAI(base_url="http://<server-ip>:8105/v1", api_key="EMPTY")  # api_k
 audio_b64 = base64.b64encode(open("audio.wav", "rb").read()).decode()
 
 resp = client.chat.completions.create(
-    model="cohere-transcribe-2-nano",  # cohere-transcribe-2 with PRESET=full
+    model="cohere-transcribe-2",  # cohere-transcribe-2-nano with PRESET=nano
     messages=[{
         "role": "user",
         "content": [{"type": "audio_url", "audio_url": {"url": f"data:audio/wav;base64,{audio_b64}"}}],
@@ -254,15 +263,15 @@ If you are on an installed pre-merge Windows release (`v1.12.2` through `v1.12.5
 
 ```powershell
 # Preview changes without writing files
-python openwhispr/patch_openwhispr_meetings.py --url http://<server-ip>:8105/v1 --model cohere-transcribe-2-nano --dry-run
+python openwhispr/patch_openwhispr_meetings.py --url http://<server-ip>:8105/v1 --model cohere-transcribe-2 --dry-run
 
 # Apply the patch into %LOCALAPPDATA%\Programs\OpenWhispr, then verify ASAR + EXE integrity
-python openwhispr/patch_openwhispr_meetings.py --url http://<server-ip>:8105/v1 --model cohere-transcribe-2-nano
+python openwhispr/patch_openwhispr_meetings.py --url http://<server-ip>:8105/v1 --model cohere-transcribe-2
 python openwhispr/patch_openwhispr_meetings.py --verify
 
 # Same via environment variables (add --api-key only if the server sets API_KEY)
 $env:COHERE_STT_URL   = "http://<server-ip>:8105/v1"
-$env:COHERE_STT_MODEL = "cohere-transcribe-2-nano"   # cohere-transcribe-2 with PRESET=full
+$env:COHERE_STT_MODEL = "cohere-transcribe-2"        # cohere-transcribe-2-nano with PRESET=nano
 python openwhispr/patch_openwhispr_meetings.py
 ```
 
@@ -275,9 +284,9 @@ Omit `--api-key` when the server runs without `API_KEY`. Then configure OpenWhis
 Record mic + system loopback (WASAPI on Windows, PulseAudio/PipeWire on Linux), transcribe with Cohere Transcribe 2, optionally generate structured Markdown notes with a local LLM, save `notes.md` / `transcript.srt` / `transcript.json` under `~/Meetings/`, and push the result into OpenWhispr over its local CLI bridge (`~/.openwhispr/cli-bridge.json`, port `8200`):
 
 ```bash
-# Speech-to-text (default http://127.0.0.1:8105/v1, model cohere-transcribe-2-nano)
+# Speech-to-text (default http://127.0.0.1:8105/v1, model cohere-transcribe-2)
 export STT_URL="http://<server-ip>:8105/v1"          # alias: COHERE_STT_URL
-# export STT_MODEL="cohere-transcribe-2"            # only with PRESET=full
+# export STT_MODEL="cohere-transcribe-2-nano"       # only with PRESET=nano
 # export STT_API_KEY="..."                          # only if the server sets API_KEY
 
 # Optional note generation with any OpenAI-compatible local LLM
@@ -299,16 +308,20 @@ All defaults live in [`scripts/config.sh`](scripts/config.sh). Override them fro
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `PRESET` | `nano` | `nano` (450M, ~927 MiB VRAM) or `full` (2.0B, ~4.17 GiB VRAM). Anything else fails with a hint |
+| `PRESET` | `q4-mixed` | `q4-mixed` (default, 1.53 GiB selective GGUF), `q4` (1.31 GiB GGUF), `q8` (2.19 GiB GGUF), `nano` (450M BF16), or `full` (2.15B BF16) |
+| `BACKEND` | `gguf` / `pytorch` | `gguf` (`transcribe.cpp` CUDA) for `q4-mixed`/`q4`/`q8`, `pytorch` (`transformers`) for `nano`/`full` |
 | `HOST` | `0.0.0.0` | Bind address (`127.0.0.1` for local-only, or a private/VPN IP) |
 | `PORT` | `8105` | HTTP listen port |
-| `SERVED_NAME` | `cohere-transcribe-2-nano` / `cohere-transcribe-2` | Model ID advertised by `/v1/models` (follows the preset) |
+| `SERVED_NAME` | `cohere-transcribe-2` (default) | Model ID advertised by `/v1/models` (`cohere-transcribe-2` for `q4-mixed`/`full`; `-q4`, `-q8`, `-nano` for the others) |
 | `API_KEY` | *(empty)* | Optional Bearer token required on `/v1/*` |
-| `MODEL_ID` | `CohereLabs/cohere-transcribe-2.0-nano` / `CohereLabs/cohere-transcribe-2.0` | Hugging Face model ID (follows the preset) |
-| `MODEL_REVISION` | `5c711e69...` / `48365bd7...` | Pinned Hugging Face commit SHA (auto-cleared if `MODEL_ID` is overridden) |
+| `MODEL_ID` | `devopsfortunato/cohere-transcribe-2.0-GGUF` | Hugging Face repo ID (follows the preset) |
+| `GGUF_FILE` | `cohere-transcribe-2.0-Q8_0-FFN-Q4_K.gguf` | Single GGUF file downloaded & served when `BACKEND=gguf` |
+| `MODEL_REVISION` | `6116912e...` | Pinned Hugging Face commit SHA (auto-cleared if `MODEL_ID` is overridden) |
 | `BASE_IMAGE` | `nvcr.io/nvidia/pytorch:26.07-py3` | Base image (multi-arch `aarch64` + `x86_64`; override with any CUDA PyTorch image) |
-| `IMAGE` | `cohere-transcribe-2:v1` | Name of the image built by `./start.sh` (shared by both presets) |
-| `DTYPE` | `bf16` | Model weights precision (`bf16` or `fp16`) |
+| `IMAGE` | `cohere-transcribe-2:v2` | Name of the image built by `./start.sh` (shared by all 5 presets) |
+| `CUDA_ARCHS` | *(auto)* | Target CUDA SM list for `transcribe.cpp` build (auto-detected via `nvidia-smi`, fallback `80;86;89;90;120;121`) |
+| `TRANSCRIBE_BACKEND` | `cuda` | `transcribe.cpp` compute backend (`cuda` or `cpu`) for GGUF presets |
+| `DTYPE` | `q8_0-ffn-q4_k` / `bf16` | Quant label (GGUF) or PyTorch weights precision (`bf16` / `fp16`) |
 | `DEFAULT_LANGUAGE` | *(empty)* | Default language (empty = auto-detect across 14 languages, or `"English"`, `"Italian"`, `"en"`, `"it"`, ...) |
 | `DEFAULT_TRANSCRIPT_MODE` | `clean` | `clean` drops fillers and repeated words, `verbatim` keeps the speech as spoken |
 | `BATCH_SIZE` | `16` | Parallel GPU batch size for multi-chunk meeting audio (`1..64`) |
@@ -328,8 +341,8 @@ Run [`tools/verify_transcribe.py`](tools/verify_transcribe.py) against the serve
 # Direct server (checks /health, /v1/models, json + verbose_json + word timestamps + srt/vtt + clean/verbatim, /v1/chat/completions)
 python3 tools/verify_transcribe.py --url http://<server-ip>:8105
 
-# PRESET=full serves the model under another name
-python3 tools/verify_transcribe.py --url http://<server-ip>:8105 --model cohere-transcribe-2
+# PRESET=nano serves the model under cohere-transcribe-2-nano
+python3 tools/verify_transcribe.py --url http://<server-ip>:8105 --model cohere-transcribe-2-nano
 
 # With API_KEY set on the server
 python3 tools/verify_transcribe.py --url http://<server-ip>:8105 --api-key "$COHERE_API_KEY"
