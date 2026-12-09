@@ -108,8 +108,11 @@ RUN git clone https://github.com/handy-computer/transcribe.cpp.git /opt/transcri
 # CohereAsrV2ForConditionalGeneration lives on the transformers main branch (for PRESET=nano/full). --no-deps keeps CUDA PyTorch intact.
 RUN pip install --no-deps "git+https://github.com/huggingface/transformers.git"
 
-# Fail the build if transcribe_cpp or CUDA PyTorch / Cohere ASR v2 support is missing.
-RUN python -c "import transcribe_cpp, torch, transformers; from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor, CohereAsrV2ForConditionalGeneration; assert torch.version.cuda, torch.__version__; print('transcribe_cpp', transcribe_cpp.__version__, 'torch', torch.__version__, 'transformers', transformers.__version__)" \\
+# Fail the build if libtranscribe CUDA library or PyTorch / Cohere ASR v2 support is missing.
+# Note: libcuda.so.1 is mounted by NVIDIA Container Runtime at `docker run --gpus all`, not during `docker build`.
+RUN test -f /usr/local/lib/libtranscribe.so \\
+ && ldd /usr/local/lib/libtranscribe.so | grep -q "libggml-cuda" \\
+ && python -c "import importlib.metadata, torch, transformers; from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor, CohereAsrV2ForConditionalGeneration; assert torch.version.cuda, torch.__version__; print('transcribe_cpp', importlib.metadata.version('transcribe-cpp'), 'torch', torch.__version__, 'transformers', transformers.__version__)" \\
  && pip freeze | grep -i -E '^(transcribe[-_]cpp|torch|transformers|huggingface[-_]hub|numpy|fastapi|uvicorn|soundfile|librosa)==' > /requirements.lock
 
 COPY app/ /app/
@@ -129,7 +132,12 @@ else
 fi
 
 docker run --rm --network none --entrypoint test "$IMAGE" -f /app/server.py || die "$IMAGE has no /app/server.py"
-log "Image $IMAGE: /app/server.py, transcribe.cpp CUDA and PyTorch runtimes present"
+if [[ "$BACKEND" == "gguf" ]]; then
+  tcpp_info=$(docker run --rm --gpus all --network none --entrypoint python "$IMAGE" -c "import transcribe_cpp; print(transcribe_cpp.__version__, [b.name for b in transcribe_cpp.backends()])" 2>&1) || die "transcribe_cpp CUDA check failed in $IMAGE: $tcpp_info"
+  log "Image $IMAGE: /app/server.py and transcribe.cpp runtime ready ($tcpp_info)"
+else
+  log "Image $IMAGE: /app/server.py, transcribe.cpp CUDA and PyTorch runtimes present"
+fi
 
 download() {   # download <repo> [revision] [single_filename]
   local repo="$1" rev="${2:-}" fname="${3:-}"
