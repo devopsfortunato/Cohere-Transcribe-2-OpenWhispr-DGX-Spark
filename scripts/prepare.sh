@@ -109,7 +109,7 @@ RUN git clone https://github.com/handy-computer/transcribe.cpp.git /opt/transcri
 RUN pip install --no-deps "git+https://github.com/huggingface/transformers.git"
 
 # Fail the build if libtranscribe CUDA library or PyTorch / Cohere ASR v2 support is missing.
-# Note: libcuda.so.1 is mounted by NVIDIA Container Runtime at `docker run --gpus all`, not during `docker build`.
+# Note: libcuda.so.1 is mounted by NVIDIA Container Runtime at runtime (docker run --gpus all), not during docker build.
 RUN test -f /usr/local/lib/libtranscribe.so \\
  && ldd /usr/local/lib/libtranscribe.so | grep -q "libggml-cuda" \\
  && python -c "import importlib.metadata, torch, transformers; from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor, CohereAsrV2ForConditionalGeneration; assert torch.version.cuda, torch.__version__; print('transcribe_cpp', importlib.metadata.version('transcribe-cpp'), 'torch', torch.__version__, 'transformers', transformers.__version__)" \\
