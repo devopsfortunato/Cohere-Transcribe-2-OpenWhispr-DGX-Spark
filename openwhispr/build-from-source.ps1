@@ -40,13 +40,17 @@ git -C $WorkDir checkout -B $Branch "origin/$UpstreamRef"
 if ($LASTEXITCODE -ne 0) { throw "git checkout failed" }
 
 $UpstreamSha = (git -C $WorkDir rev-parse HEAD).Trim()
-Write-Host "==> Applying $($Patches.Count) patch(es) onto upstream $UpstreamRef ($UpstreamSha)"
-foreach ($Patch in $Patches) {
-    Write-Host "    Applying $($Patch.Name)"
-    git -C $WorkDir am --3way $Patch.FullName
-    if ($LASTEXITCODE -ne 0) {
-        git -C $WorkDir am --abort 2>$null
-        throw "Failed to apply patch $($Patch.Name)"
+if (Test-Path (Join-Path $WorkDir "src\helpers\selfHostedMeetingTranscription.js")) {
+    Write-Host "==> Upstream $UpstreamRef ($UpstreamSha) already includes self-hosted live meetings (OpenWhispr#3668); skipping legacy patches."
+} else {
+    Write-Host "==> Applying $($Patches.Count) patch(es) onto upstream $UpstreamRef ($UpstreamSha)"
+    foreach ($Patch in $Patches) {
+        Write-Host "    Applying $($Patch.Name)"
+        git -C $WorkDir am --3way $Patch.FullName
+        if ($LASTEXITCODE -ne 0) {
+            git -C $WorkDir am --abort 2>$null
+            throw "Failed to apply patch $($Patch.Name)"
+        }
     }
 }
 

@@ -73,15 +73,19 @@ fi
 git -C "${WORK_DIR}" checkout -B "${BRANCH}" "origin/${UPSTREAM_REF}"
 UPSTREAM_SHA="$(git -C "${WORK_DIR}" rev-parse HEAD)"
 
-echo "==> Applying ${#PATCHES[@]} patch(es) onto upstream ${UPSTREAM_REF} (${UPSTREAM_SHA})"
-for patch_file in "${PATCHES[@]}"; do
-  echo "    Applying $(basename "${patch_file}")"
-  if ! git -C "${WORK_DIR}" am --3way "${patch_file}"; then
-    git -C "${WORK_DIR}" am --abort >/dev/null 2>&1 || true
-    echo "ERROR: Failed to apply ${patch_file}" >&2
-    exit 1
-  fi
-done
+if [[ -f "${WORK_DIR}/src/helpers/selfHostedMeetingTranscription.js" ]]; then
+  echo "==> Upstream ${UPSTREAM_REF} (${UPSTREAM_SHA}) already includes self-hosted live meetings (OpenWhispr#3668); skipping legacy patches."
+else
+  echo "==> Applying ${#PATCHES[@]} patch(es) onto upstream ${UPSTREAM_REF} (${UPSTREAM_SHA})"
+  for patch_file in "${PATCHES[@]}"; do
+    echo "    Applying $(basename "${patch_file}")"
+    if ! git -C "${WORK_DIR}" am --3way "${patch_file}"; then
+      git -C "${WORK_DIR}" am --abort >/dev/null 2>&1 || true
+      echo "ERROR: Failed to apply ${patch_file}" >&2
+      exit 1
+    fi
+  done
+fi
 
 cd "${WORK_DIR}"
 

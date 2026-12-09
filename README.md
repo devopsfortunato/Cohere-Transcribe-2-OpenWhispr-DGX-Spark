@@ -7,7 +7,7 @@
 <p align="center">
   <sub>by <a href="https://github.com/devopsfortunato">devopsfortunato</a></sub>
   <br>
-  <sub><b>Cohere Transcribe 2</b> (Nano 450M, ~0.9 GiB VRAM · or 2.0B, ~4.2 GiB VRAM · 14 languages · 10 ms word timestamps) on a DGX Spark or any NVIDIA CUDA GPU · <b>OpenWhispr Desktop</b> 100% local voice &amp; live meetings</sub>
+  <sub><b>Cohere Transcribe 2</b> (Nano 450M, ~0.9 GiB VRAM · 2.0B, ~4.2 GiB VRAM · or 1.3-1.5 GiB GGUF quants · 14 languages · 10 ms word timestamps) on a DGX Spark or any NVIDIA CUDA GPU · <b>OpenWhispr Desktop</b> 100% local voice &amp; live meetings (now merged upstream in <a href="https://github.com/OpenWhispr/openwhispr/pull/3668">OpenWhispr#3668</a>)</sub>
 </p>
 
 <p align="center">
@@ -29,9 +29,11 @@ Host **[Cohere Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe
   - `POST /v1/audio/transcriptions`: OpenAI Whisper drop-in (`json`, `verbose_json`, `text`, `srt`, `vtt`, `timestamp_granularities[]`, `transcript_mode`). Short clips (`<= 30s`) decode in RAM in a single pass. Long meetings split on the lowest-energy 100 ms silence valley near each 30 s window and transcribe in parallel GPU batches (`BATCH_SIZE=16`).
   - `POST /v1/chat/completions`: multimodal `audio_url` / `input_audio` data URLs + `chat_template_kwargs` (`language`, `transcript_mode`).
   - `GET /v1/models` and `GET /health` (preset, active request count and CUDA MiB telemetry).
-- **OpenWhispr live meetings unlocked (two paths):**
-  - **Option A (source build):** a `git format-patch` series in `patches/openwhispr/` plus `openwhispr/build-from-source.ps1` / `.sh` for `OpenWhispr/openwhispr` `main`.
-  - **Option B (binary patcher):** `openwhispr/patch_openwhispr_meetings.py` for installed `v1.12.2`+ Windows releases.
+- **GGUF quantizations for [`transcribe.cpp`](https://github.com/handy-computer/transcribe.cpp) ([`devopsfortunato/cohere-transcribe-2.0-GGUF`](https://huggingface.co/devopsfortunato/cohere-transcribe-2.0-GGUF)):**
+  - Selective mixed-precision **`Q8_0-FFN-Q4_K` (`1.53 GiB`)**, standard **`Q4_K_M` (`1.31 GiB`)**, and **`Q8_0` (`2.19 GiB`)** conversions of the 2.15B model. `Q8_0-FFN-Q4_K` matches `2.0-BF16` WER within noise across 628 benchmark clips while keeping **0.0 / 0.0 ms** word-timestamp drift and beating `2.0-nano-BF16` on every corpus (see [GGUF Quantizations](#gguf-quantizations-transcribecpp) below).
+- **OpenWhispr live meetings merged upstream ([`OpenWhispr/openwhispr#3668`](https://github.com/OpenWhispr/openwhispr/pull/3668)):**
+  - **Upstream `main` (`e66aa81`+, merged 2026-12-09):** self-hosted Live Note Recording is now built into OpenWhispr natively. `openwhispr/build-from-source.ps1` / `.sh` builds upstream `main` directly (and skips the legacy patch automatically).
+  - **Legacy binary patcher (`v1.12.2`-`v1.12.5` on Windows):** `openwhispr/patch_openwhispr_meetings.py` remains available until the next tagged desktop release after `v1.12.5` ships.
 - **One command on the server:** `./start.sh` builds the image, downloads and verifies the model, launches the server on port `8105` and runs an audio smoke test. `./stop.sh` stops it.
 
 ---
@@ -54,6 +56,36 @@ Pick **Nano** for dictation, uploads and meetings on a shared GPU. Pick **Full**
 
 ---
 
+## GGUF Quantizations (`transcribe.cpp`)
+
+If you want the full 2.15B model's accuracy at ~1.3-1.5 GiB instead of 4.05 GiB (for [`handy-computer/transcribe.cpp`](https://github.com/handy-computer/transcribe.cpp) on desktop GPUs, Apple Silicon, or CPU), all three quantized GGUFs, per-tensor audits, and reproduction scripts are published at **[`devopsfortunato/cohere-transcribe-2.0-GGUF`](https://huggingface.co/devopsfortunato/cohere-transcribe-2.0-GGUF)** (Apache-2.0).
+
+The headline **`cohere-transcribe-2.0-Q8_0-FFN-Q4_K.gguf`** (`1,568.4 MiB / 1.532 GiB`, `6.127 bpw`) uses `Q8_0` as the base quantization and overrides only the 48 encoder Macaron SwiGLU FFN linear projections (`288` tensors, `1,415.6M` params) to `Q4_K`, keeping encoder self-attention (`314.6M`), Conformer pointwise conv (`235.9M`), and the 8-layer decoder + bridge + tied embeddings (`152.3M`) at `Q8_0`, and the 33 CTC + word-boundary alignment head tensors (`21.2M`) in `F32` (required by `transcribe.cpp`'s `cohere_v2` loader so 10 ms word timestamps do not drift):
+
+```bash
+transcribe-quantize \
+  cohere-transcribe-2.0-BF16.gguf \
+  cohere-transcribe-2.0-Q8_0-FFN-Q4_K.gguf \
+  --quant Q8_0 \
+  --tensor-type '^enc\.blocks\.[0-9]+\.ff[12]\.(gate|up|down)_proj\.weight$=Q4_K'
+```
+
+### 5-Way Benchmark on NVIDIA RTX PRO 6000 Blackwell (`transcribe.cpp`, CUDA `sm_120a`, 628 clips / ~106.5 min)
+
+| Arm | Size (GiB) | Official 14-lang WER (28 clips) | Word-TS Drift (med / p95 ms) | LibriSpeech `test-clean` (200) | LibriSpeech `test-other` (200) | FLEURS Italian (200) | Exact Match (14-lang / other / IT) |
+| --- | ---: | ---: | :---: | ---: | ---: | ---: | :---: |
+| **2.0-BF16** (ref) | 4.045 | 10.33% (`90.7x`) | ref | 1.25% (`152.6x`) | 3.42% (`138.5x`) | 1.92% (`192.6x`) | 100% / 100% / 100% |
+| **2.0-Q8_0** | 2.191 | 10.33% (`96.9x`) | **0.0 / 0.0** | 1.25% (`140.8x`) | 3.45% (`128.1x`) | 1.92% (`178.1x`) | 96.4% / 98.5% / 98.5% |
+| **2.0-Q8_0-FFN-Q4_K** | **1.532** | **10.33%** (`94.1x`) | **0.0 / 0.0** | **1.32%** (`142.2x`) | **3.47%** (`129.1x`) | **1.92%** (`179.7x`) | **92.9% / 97.0% / 95.5%** |
+| **2.0-Q4_K_M** | 1.308 | 10.23% (`91.8x`) | 0.0 / 10.0 | 1.25% (`140.5x`) | 3.40% (`129.0x`) | 1.88% (`178.9x`) | 89.3% / 96.5% / 94.5% |
+| **2.0-nano-BF16** | 0.877 | 11.25% (`126.3x`) | 0.0 / 50.0 | 1.50% (`336.1x`) | 4.13% (`304.6x`) | 2.70% (`457.7x`) | 42.9% / 76.0% / 76.0% |
+
+- **`2.0-Q8_0-FFN-Q4_K` vs `2.0-Q8_0`:** cuts 675 MiB (-30%) at identical speed with 0.0 / 0.0 ms word-timestamp drift and BF16-equivalent WER.
+- **`2.0-Q8_0-FFN-Q4_K` vs `2.0-Q4_K_M`:** WER and speed are statistically tied across all four corpora; the extra 229 MiB buys 0.0 ms p95 word-timestamp drift (vs 10.0 ms) and higher exact transcript parity with `BF16` across 3 of 4 suites.
+- **Both 2.15B Q4 quants vs `2.0-nano-BF16`:** 0.24 to 0.91 pp lower WER across every corpus and 93-99% vs 43-90% exact match (`nano` remains ~2.4x faster in compute when running on constrained CPUs).
+
+---
+
 ## Architecture
 
 ```text
@@ -69,7 +101,7 @@ Pick **Nano** for dictation, uploads and meetings on a shared GPU. Pick **Full**
 │      (built-in llama.cpp needs no server)│      │ Ollama, vLLM, llama-server, TensorFold,  │
 │                                          │      │ LM Studio (optional)                     │
 └──────────────────────────────────────────┘      └──────────────────────────────────────────┘
- * Live Note Recording needs Option A or Option B (see below).
+ * Live Note Recording is merged in upstream OpenWhispr main (PR #3668); releases <= v1.12.5 need Option A or B.
 ```
 
 All speech-to-text goes to Cohere Transcribe 2. The LLM branch is optional and independent: use OpenWhispr's built-in on-device `llama.cpp`, or any OpenAI-compatible server you already run. See [`openwhispr/WORKFLOW.md`](openwhispr/WORKFLOW.md) and [`openwhispr/config-template.json`](openwhispr/config-template.json) for the client setup.
@@ -82,10 +114,10 @@ All speech-to-text goes to Cohere Transcribe 2. The LLM branch is optional and i
 | --- | --- | --- |
 | On-device local models (`whisper.cpp`, Parakeet, `llama.cpp`) | **Supported** | Unchanged |
 | Self-hosted LAN/GPU server (`:8105`) for **Dictation** and **File Uploads** | **Supported** (`self-hosted` mode) | Unchanged; this repo provides the server (Cohere Transcribe 2) |
-| Self-hosted LAN/GPU server (`:8105`) for **Live Note Recording (Meetings)** | **Blocked** (`unsupportedSelfHosted` / "Coming Soon"), verified through `v1.12.2` and `main` `7d79a411` | **Unlocked** by Option A (source patch on `main`) or Option B (dynamic binary patcher for `v1.12.2`+) |
+| Self-hosted LAN/GPU server (`:8105`) for **Live Note Recording (Meetings)** | **Merged upstream** in `main` (`e66aa81`, [PR #3668](https://github.com/OpenWhispr/openwhispr/pull/3668)); blocked in older releases through `v1.12.5` (`unsupportedSelfHosted`) | Build upstream `main` with Option A (no patch needed), or use Option B on installed `v1.12.2`-`v1.12.5` Windows binaries |
 | Self-hosted or local LLM for Note Formatting, Agents and Translation | **Supported** | Unchanged; use any OpenAI-compatible server or the built-in `llama.cpp` |
 
-In short: stock OpenWhispr already works with this server for dictation and uploads. You only need a patched OpenWhispr to record **live meetings** against a self-hosted server.
+In short: stock OpenWhispr `main` (and releases after `v1.12.5`) now works out of the box with this server for dictation, file uploads, and live meetings thanks to [OpenWhispr/openwhispr#3668](https://github.com/OpenWhispr/openwhispr/pull/3668). You only need Option B if you are still running an installed `v1.12.2`-`v1.12.5` binary.
 
 ---
 
@@ -97,7 +129,7 @@ In short: stock OpenWhispr already works with this server for dictation and uplo
   - `PRESET=full`: about 4.2 GiB of free VRAM, ~7 GiB `MemAvailable` and ~12 GB free disk under `$HF_CACHE`.
   - The default `BASE_IMAGE` is `nvcr.io/nvidia/pytorch:26.07-py3` (multi-arch). Any CUDA-enabled PyTorch image works via `BASE_IMAGE=...`. The image build installs `transformers` from the Hugging Face `main` branch (`pip install --no-deps`, so the CUDA PyTorch build stays intact) because Cohere ASR v2 is not in a `transformers` release yet.
 - **Desktop (OpenWhispr client, Windows / macOS / Linux):**
-  - OpenWhispr, either built via Option A or installed `v1.12.2`+ and patched via Option B (only needed for live meetings), with network access to the server over LAN, VPN or Tailscale.
+  - OpenWhispr `main` (`e66aa81`+ / releases after `v1.12.5`) works natively for dictation, uploads, and live meetings. Older installed `v1.12.2`-`v1.12.5` Windows releases can still use Option B for live meetings. Requires network access to the server over LAN, VPN or Tailscale.
   - Python 3.10+ for `tools/verify_transcribe.py`, `tools/meeting_notes.py` and Option B's patcher.
 
 ---
@@ -201,11 +233,10 @@ print(resp.choices[0].message.content)
 
 ## OpenWhispr Integration (Self-Hosted Live Note Recording)
 
-Standard OpenWhispr supports `self-hosted` endpoints for Dictation and Uploads, but blocks `self-hosted` mode for **Live Note Recording (Meetings)** (`unsupportedSelfHosted`). If you only need dictation and uploads, skip this section and just configure OpenWhispr as in [`openwhispr/WORKFLOW.md`](openwhispr/WORKFLOW.md). To record live meetings with OpenWhispr's local AEC and speaker separation against your own server, use one of two paths:
+Our upstream PR **[`OpenWhispr/openwhispr#3668`](https://github.com/OpenWhispr/openwhispr/pull/3668)** (`feat(meetings): support self-hosted endpoints for live Note Recording`, commit `e66aa81`) was **merged into `OpenWhispr/openwhispr` `main` on 2026-12-09**.
 
-### Option A: Build from Source (`OpenWhispr/openwhispr` `main`) *(Recommended)*
-
-Applies the patch series in `patches/openwhispr/*.patch` (verified on upstream `main` `7d79a411`) onto upstream `OpenWhispr/openwhispr` `main`. Note Recording then uses your saved OpenWhispr self-hosted base URL, model, custom headers and encrypted API key, with no hardcoded endpoints and no binary repackaging:
+- **If you run a release after `v1.12.5` (or build `main`):** no patch is needed. Configure OpenWhispr Settings following [`openwhispr/WORKFLOW.md`](openwhispr/WORKFLOW.md).
+- **If you want a build from upstream `main` right now (Option A):** run the source build script below. It detects that `#3668` is already in `main` and builds cleanly without applying `patches/openwhispr/*.patch` (if you pass an older pre-`e66aa81` `--ref`, it still applies the archived patch series):
 
 ```powershell
 # Windows (PowerShell)
@@ -217,9 +248,9 @@ Applies the patch series in `patches/openwhispr/*.patch` (verified on upstream `
 ./openwhispr/build-from-source.sh
 ```
 
-### Option B: Dynamic Binary Patcher (Installed `v1.12.2`+ on Windows)
+### Option B: Legacy Binary Patcher (Installed `v1.12.2`-`v1.12.5` on Windows)
 
-If you prefer the official Windows installer (`C:\Program Files\OpenWhispr`), run `openwhispr/patch_openwhispr_meetings.py`. It leaves `C:\Program Files\OpenWhispr` untouched, discovers the hashed Vite bundles inside `resources/app.asar`, writes a patched side-by-side install into `%LOCALAPPDATA%\Programs\OpenWhispr`, and updates `OpenWhispr.exe`'s ASAR header SHA-256 integrity hash. Point it directly at the Cohere Transcribe 2 server:
+If you are on an installed pre-merge Windows release (`v1.12.2` through `v1.12.5` in `C:\Program Files\OpenWhispr`), run `openwhispr/patch_openwhispr_meetings.py`. It leaves `C:\Program Files\OpenWhispr` untouched, discovers the hashed Vite bundles inside `resources/app.asar`, writes a patched side-by-side install into `%LOCALAPPDATA%\Programs\OpenWhispr`, and updates `OpenWhispr.exe`'s ASAR header SHA-256 integrity hash. Point it directly at the Cohere Transcribe 2 server:
 
 ```powershell
 # Preview changes without writing files

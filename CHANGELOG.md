@@ -8,6 +8,14 @@ and [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **GGUF quantizations & RTX PRO 6000 5-way benchmarks (`README.md`, `CREDITS.md`):** linked [`devopsfortunato/cohere-transcribe-2.0-GGUF`](https://huggingface.co/devopsfortunato/cohere-transcribe-2.0-GGUF) (selective mixed-precision `Q8_0-FFN-Q4_K` at `1.53 GiB`, standard `Q4_K_M` at `1.31 GiB`, and `Q8_0` at `2.19 GiB` for `transcribe.cpp`) with 628-clip RTX PRO 6000 Blackwell (`sm_120a`) WER, exact-match, RTFx, and 10 ms word-timestamp drift results vs `2.0-BF16` and `2.0-nano-BF16`.
+
+### Changed
+
+- **OpenWhispr self-hosted Live Note Recording merged upstream (`README.md`, `openwhispr/WORKFLOW.md`, `openwhispr/build-from-source.{sh,ps1}`):** updated docs for the upstream merge of [`OpenWhispr/openwhispr#3668`](https://github.com/OpenWhispr/openwhispr/pull/3668) (`e66aa81`, merged 2026-12-09), and updated `build-from-source.{sh,ps1}` to skip `patches/openwhispr/*.patch` automatically when building upstream `main` (`e66aa81`+) while preserving patch application for older pre-merge refs.
+
 ## [1.0.0] - 2026-12-07
 
 ### Added

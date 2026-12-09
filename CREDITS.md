@@ -5,6 +5,7 @@ This repository is a self-contained serving recipe, OpenWhispr integration toolk
 ## Model
 
 - **[CohereLabs/cohere-transcribe-2.0-nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano)** and **[CohereLabs/cohere-transcribe-2.0](https://huggingface.co/CohereLabs/cohere-transcribe-2.0)** by Cohere and Cohere Labs: the 450M (Nano) and 2.0B open-weight speech recognition models (14 languages, language detection, `clean` and `verbatim` transcripts, native 10 ms word timestamps). Apache-2.0.
+- **[`handy-computer/transcribe.cpp`](https://github.com/handy-computer/transcribe.cpp)** and **[`handy-computer/cohere-transcribe-2.0-gguf`](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf)**: native C++/CUDA/Metal GGUF runtime and reference BF16 GGUF used to build and benchmark the selective mixed-precision and standard quantizations in [`devopsfortunato/cohere-transcribe-2.0-GGUF`](https://huggingface.co/devopsfortunato/cohere-transcribe-2.0-GGUF).
 - **[Hugging Face `transformers`](https://github.com/huggingface/transformers)**: the native `CohereAsrV2ForConditionalGeneration` implementation, the processor (`apply_transcription_request`, `align_word_timestamps`) and the audio utilities used by the server. Apache-2.0.
 
 ## Client

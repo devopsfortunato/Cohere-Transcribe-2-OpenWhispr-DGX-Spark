@@ -25,7 +25,7 @@ OpenWhispr connects to Cohere Transcribe 2 directly. No gateway is required.
 │                                          │      └──────────────────────────────────────────┘
 │  Local CLI Bridge (127.0.0.1:8200) ◄── tools/meeting_notes.py
 └──────────────────────────────────────────┘
- * Needs a patched OpenWhispr (see "Standard vs. Patched OpenWhispr").
+ * Merged upstream in OpenWhispr main (PR #3668, commit e66aa81); releases <= v1.12.5 need Option A or B.
 ```
 
 No audio, transcript, screen context or note leaves your own network or VPN.
@@ -34,17 +34,17 @@ No audio, transcript, screen context or note leaves your own network or VPN.
 
 ## Standard vs. Patched OpenWhispr
 
-| Capability | Standard OpenWhispr | Patched OpenWhispr (this recipe) |
+| Capability | Upstream OpenWhispr (`main` `e66aa81`+ / > `v1.12.5`) | Installed `v1.12.2`-`v1.12.5` |
 | --- | --- | --- |
 | On-device local models (`whisper.cpp`, Parakeet, `llama.cpp`) | Supported | Supported |
 | Self-hosted server (`:8105`) for **Dictation** and **Uploads** | Supported | Supported |
-| Self-hosted server (`:8105`) for **Live Note Recording (Meetings)** | **Blocked** (`unsupportedSelfHosted` / "Coming Soon"; verified through `v1.12.2` and `main` `7d79a411`) | **Unlocked** |
+| Self-hosted server (`:8105`) for **Live Note Recording (Meetings)** | **Supported natively** ([PR #3668](https://github.com/OpenWhispr/openwhispr/pull/3668), merged 2026-12-09) | Blocked (`unsupportedSelfHosted`); unlocked via Option B |
 | Self-hosted or local LLM for Note Formatting, Agents, Translation | Supported | Supported |
 
-Dictation and uploads against Cohere Transcribe 2 work in **stock** OpenWhispr. Only live meeting recording needs one of the two patched builds:
+Self-hosted Live Note Recording is now merged into upstream `OpenWhispr/openwhispr` `main` via [PR #3668](https://github.com/OpenWhispr/openwhispr/pull/3668) (`e66aa81`).
 
-- **Option A: Build from latest `OpenWhispr/openwhispr` `main` (recommended).** Applies `patches/openwhispr/*.patch` onto upstream `main` and builds a native app with first-class `self-hosted` Note Recording. OpenWhispr's local AEC and live speaker separation are preserved while audio chunks are posted to your configured self-hosted `/audio/transcriptions` endpoint. See `build-from-source.ps1` (Windows) or `build-from-source.sh` (macOS/Linux) in this folder.
-- **Option B: Binary patcher for installed releases (`v1.12.2`+, Windows).** Finds the hashed renderer assets inside `resources/app.asar`, unlocks `self-hosted` Note Recording in a side-by-side user install (`%LOCALAPPDATA%\Programs\OpenWhispr`) and updates the `OpenWhispr.exe` ASAR header SHA-256 integrity hash, without touching `C:\Program Files\OpenWhispr`. See `patch_openwhispr_meetings.py`:
+- **Option A: Build from latest `OpenWhispr/openwhispr` `main` (recommended until the next desktop release ships).** Runs `build-from-source.ps1` (Windows) or `build-from-source.sh` (macOS/Linux). The script detects that `#3668` is already merged in `main` and skips the legacy patch automatically (if you explicitly pass an older pre-`e66aa81` `--ref`, it still applies `patches/openwhispr/*.patch`).
+- **Option B: Legacy binary patcher for installed Windows releases (`v1.12.2`-`v1.12.5`).** Finds the hashed renderer assets inside `resources/app.asar`, unlocks `self-hosted` Note Recording in a side-by-side user install (`%LOCALAPPDATA%\Programs\OpenWhispr`) and updates the `OpenWhispr.exe` ASAR header SHA-256 integrity hash, without touching `C:\Program Files\OpenWhispr`. See `patch_openwhispr_meetings.py`:
 
   ```powershell
   python openwhispr/patch_openwhispr_meetings.py --url http://<server-ip>:8105/v1 --model cohere-transcribe-2-nano
@@ -74,7 +74,7 @@ Start the server first (`./start.sh` on the GPU machine), then point all three S
 | **Live Note Recording (Meetings)** * | `self-hosted` | `custom` | `http://<server-ip>:8105/v1` | `cohere-transcribe-2-nano` |
 | **Uploads** | `self-hosted` | `custom` | `http://<server-ip>:8105/v1` | `cohere-transcribe-2-nano` |
 
-\* Requires Option A or Option B (see above). The API key is optional and only needed when the server sets `API_KEY`. With `PRESET=full` the model name is `cohere-transcribe-2`.
+\* Native on OpenWhispr `main` (`e66aa81`+) and releases after `v1.12.5`; older `v1.12.2`-`v1.12.5` installs require Option B. The API key is optional and only needed when the server sets `API_KEY`. With `PRESET=full` the model name is `cohere-transcribe-2`.
 
 Recommended dictation ergonomics:
 - **Hotkey:** `Shift+Tab` in `push` (push-to-talk) mode.
